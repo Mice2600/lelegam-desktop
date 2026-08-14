@@ -20,6 +20,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/mime_type.h" // Core::IsMimeSticker
+#include "settings.h" // Lelegam: cWorkingDir() for edit-history persistence.
+
+#include <QtCore/QFile> // Lelegam: edit-history persistence.
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
+#include <QtCore/QJsonArray>
 #include "ui/image/image_location_factory.h" // Images::FromPhotoSize
 #include "ui/text/format_values.h" // Ui::FormatPhone
 #include "ui/color_int_conversion.h"
@@ -2668,8 +2674,111 @@ void Session::updateEditedMessage(const MTPMessage &data) {
 	}, [&](const MTPDmessageService &data) {
 		existing->applyEdition(data);
 	}, [&](const auto &data) {
+		// Lelegam: previous-version capture happens inside applyEdition(), the
+		// chokepoint hit by every edit route.
 		existing->applyEdition(HistoryMessageEdition(_session, data));
 	});
+}
+
+// Lelegam: edit history persistence + storage.
+namespace {
+
+[[nodiscard]] QString EditHistoryFilePath() {
+	return cWorkingDir() + u"lelegam_edit_history.json"_q;
+}
+
+} // namespace
+
+void Session::pushEditHistory(
+		not_null<HistoryItem*> item,
+		TextWithEntities previous,
+		TimeId date) {
+	ensureEditHistoryLoaded();
+	auto &list = _editHistory[item->fullId()];
+	list.push_back({ std::move(previous), date });
+	constexpr auto kMaxVersions = 50;
+	if (list.size() > kMaxVersions) {
+		list.erase(list.begin(), list.begin() + (list.size() - kMaxVersions));
+	}
+	requestItemResize(item);
+	requestItemRepaint(item);
+	saveEditHistory();
+}
+
+int Session::editHistoryCount(FullMsgId id) {
+	ensureEditHistoryLoaded();
+	const auto i = _editHistory.find(id);
+	return (i != end(_editHistory)) ? int(i->second.size()) : 0;
+}
+
+const std::vector<EditVersion> &Session::editHistory(FullMsgId id) {
+	ensureEditHistoryLoaded();
+	static const auto kEmpty = std::vector<EditVersion>();
+	const auto i = _editHistory.find(id);
+	return (i != end(_editHistory)) ? i->second : kEmpty;
+}
+
+void Session::ensureEditHistoryLoaded() {
+	if (_editHistoryLoaded) {
+		return;
+	}
+	_editHistoryLoaded = true;
+	auto file = QFile(EditHistoryFilePath());
+	if (!file.open(QIODevice::ReadOnly)) {
+		return;
+	}
+	const auto bytes = file.readAll();
+	file.close();
+	const auto doc = QJsonDocument::fromJson(bytes);
+	if (!doc.isObject()) {
+		return;
+	}
+	const auto items = doc.object().value("items").toArray();
+	for (const auto entry : items) {
+		const auto o = entry.toObject();
+		const auto peer = PeerId(
+			BareId(o.value("peer").toString().toULongLong()));
+		const auto msg = MsgId(int64(o.value("msg").toString().toLongLong()));
+		auto &list = _editHistory[FullMsgId(peer, msg)];
+		const auto versions = o.value("versions").toArray();
+		for (const auto version : versions) {
+			const auto vo = version.toObject();
+			list.push_back({
+				TextWithEntities{ vo.value("text").toString() },
+				TimeId(vo.value("date").toInt()),
+			});
+		}
+	}
+}
+
+void Session::saveEditHistory() {
+	auto items = QJsonArray();
+	for (const auto &[id, versions] : _editHistory) {
+		if (versions.empty()) {
+			continue;
+		}
+		auto arr = QJsonArray();
+		for (const auto &version : versions) {
+			auto vo = QJsonObject();
+			vo.insert("date", int(version.date));
+			vo.insert("text", version.text.text);
+			arr.append(vo);
+		}
+		auto o = QJsonObject();
+		o.insert("peer", QString::number(qulonglong(id.peer.value)));
+		o.insert("msg", QString::number(qlonglong(id.msg.bare)));
+		o.insert("versions", arr);
+		items.append(o);
+	}
+	auto root = QJsonObject();
+	root.insert("v", 1);
+	root.insert("items", items);
+	const auto bytes = QJsonDocument(root).toJson(QJsonDocument::Compact);
+	auto file = QFile(EditHistoryFilePath());
+	if (file.open(QIODevice::WriteOnly)) {
+		file.write(bytes);
+		file.close();
+	}
 }
 
 void Session::processMessages(
@@ -2819,7 +2928,17 @@ void Session::processMessagesDeleted(
 		const auto i = list ? list->find(messageId.v) : Messages::iterator();
 		if (list && i != list->end()) {
 			const auto history = i->second->history();
-			i->second->destroy();
+			// Lelegam: keep messages others delete-for-everyone (incoming),
+			// or ones we explicitly chose to keep locally (isLocallyDeleted),
+			// flagged + faded, instead of destroying them.
+			if ((Core::App().settings().keepDeletedMessages()
+					&& !i->second->out()
+					&& !i->second->isService())
+				|| i->second->isLocallyDeleted()) {
+				i->second->markLocallyDeleted();
+			} else {
+				i->second->destroy();
+			}
 			if (!history->chatListMessageKnown()) {
 				historiesToCheck.emplace(history);
 			}
@@ -2837,7 +2956,16 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 	for (const auto &messageId : data) {
 		if (const auto item = nonChannelMessage(messageId.v)) {
 			const auto history = item->history();
-			item->destroy();
+			// Lelegam: keep incoming delete-for-everyone messages, or ones we
+			// explicitly chose to keep locally, flagged instead of destroyed.
+			if ((Core::App().settings().keepDeletedMessages()
+					&& !item->out()
+					&& !item->isService())
+				|| item->isLocallyDeleted()) {
+				item->markLocallyDeleted();
+			} else {
+				item->destroy();
+			}
 			if (!history->chatListMessageKnown()) {
 				historiesToCheck.emplace(history);
 			}

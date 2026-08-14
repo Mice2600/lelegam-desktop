@@ -21,11 +21,18 @@ namespace {
 const auto kNullStateCallback = [](ProcessingState&) {};
 
 Settings NormalizeSettings(const Settings &settings) {
-	if (!settings.onlySinglePeer()) {
-		return base::duplicate(settings);
-	}
 	auto result = base::duplicate(settings);
-	result.types = result.fullChats = Settings::Type::AnyChatsMask;
+	if (result.format == Output::Format::Reader) {
+		// A reader archive is self-contained and offline, so it must embed every
+		// media type at any size. Without this, media over the 8 MB default limit
+		// (or of an unchecked type) is skipped at download time and never baked
+		// in, leaving photos/video/voice stuck on an endless spinner.
+		result.media.types = MediaSettings::Type::AllMask;
+		result.media.sizeLimit = (int64(1) << 62);
+	}
+	if (result.onlySinglePeer()) {
+		result.types = result.fullChats = Settings::Type::AnyChatsMask;
+	}
 	return result;
 }
 

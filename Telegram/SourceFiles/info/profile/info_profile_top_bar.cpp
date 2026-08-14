@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_top_bar.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "api/api_peer_colors.h"
 #include "api/api_peer_photo.h"
 #include "api/api_user_privacy.h"
@@ -670,6 +672,11 @@ void TopBar::updateCollectibleStatus() {
 }
 
 void TopBar::setupActions(not_null<Window::SessionController*> controller) {
+	// Lelegam: a reader archive is read-only, so the profile cover shows no
+	// action buttons (Message, Mute, Call, Join, More).
+	if (Lelegam::Reader::Active()) {
+		return;
+	}
 	const auto peer = _peer;
 	const auto user = peer->asUser();
 	const auto channel = peer->asChannel();

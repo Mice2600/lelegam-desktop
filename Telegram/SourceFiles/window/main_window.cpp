@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/main_window.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "api/api_updates.h"
 #include "storage/localstorage.h"
 #include "platform/platform_specific.h"
@@ -440,6 +442,11 @@ Window::SessionController *MainWindow::sessionController() const {
 
 bool MainWindow::hideNoQuit() {
 	if (Core::Quitting()) {
+		return false;
+	}
+	// Lelegam: a reader is not a background app — closing it quits, never hides
+	// to tray or taskbar.
+	if (Lelegam::Reader::Active()) {
 		return false;
 	}
 	const auto workMode = Core::App().settings().workMode();

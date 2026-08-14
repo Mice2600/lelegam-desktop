@@ -7,6 +7,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_actions.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
+#include "lelegam_config.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_participants.h"
 #include "api/api_credits.h"
@@ -1249,6 +1252,7 @@ private:
 	void addBlockAction(not_null<UserData*> user);
 	void addLeaveChannelAction(not_null<ChannelData*> channel);
 	void addJoinChannelAction(not_null<ChannelData*> channel);
+	void addLocalFollowAction(not_null<ChannelData*> channel); // Lelegam.
 	void fillUserActions(not_null<UserData*> user);
 	void fillChannelActions(not_null<ChannelData*> channel);
 
@@ -2311,7 +2315,8 @@ object_ptr<Ui::RpWidget> DetailsFiller::fill() {
 	add(setupInfo());
 	auto lastButtonTracker = Ui::MultiSlideTracker();
 	if (const auto user = _peer->asUser()) {
-		{
+		// Lelegam: no "add to contacts" in a read-only archive.
+		if (!Lelegam::Reader::Active()) {
 			const auto wrap = _wrap->add(
 				object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
 					_wrap.data(),
@@ -2767,11 +2772,31 @@ void ActionsFiller::fillUserActions(not_null<UserData*> user) {
 	}
 }
 
+void ActionsFiller::addLocalFollowAction(
+		not_null<ChannelData*> channel) {
+#if LELEGAM_LOCAL_FOLLOW
+	using namespace rpl::mappers;
+	// Visible exactly when the user is not a member (amIn()==false). Following
+	// locally makes amIn() report true, so the button hides itself afterwards;
+	// Unfollow lives in the peer "..." menu (Filler::addLocalFollow).
+	auto followVisible = AmInChannelValue(channel)
+		| rpl::map(!_1)
+		| rpl::start_spawning(_wrap->lifetime());
+	AddActionButton(
+		_wrap,
+		rpl::single(u"Follow locally"_q),
+		rpl::duplicate(followVisible),
+		[=] { channel->session().api().localFollowChannel(channel); },
+		&st::infoIconAddMember);
+#endif // LELEGAM_LOCAL_FOLLOW
+}
+
 void ActionsFiller::fillChannelActions(
 		not_null<ChannelData*> channel) {
 	using namespace rpl::mappers;
 
 	addJoinChannelAction(channel);
+	addLocalFollowAction(channel); // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	addLeaveChannelAction(channel);
 	if (!channel->amCreator()) {
 		addReportAction();
@@ -2779,6 +2804,12 @@ void ActionsFiller::fillChannelActions(
 }
 
 object_ptr<Ui::RpWidget> ActionsFiller::fill() {
+	// Lelegam: a reader archive is read-only, so the whole interactive actions
+	// block (block, report, notifications, invite, …) is dropped. The read-only
+	// details above come from a separate filler and stay.
+	if (Lelegam::Reader::Active()) {
+		return { nullptr };
+	}
 	auto wrapResult = [=](auto &&callback) {
 		_wrap = object_ptr<Ui::VerticalLayout>(_parent);
 		_wrap->add(CreateSkipWidget(_wrap));

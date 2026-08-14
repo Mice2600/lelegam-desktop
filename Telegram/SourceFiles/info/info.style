@@ -1070,6 +1070,12 @@ topBarInfo: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_profile", menuIconFg }};
 	iconOver: icon {{ "top_bar_profile", menuIconFgOver }};
 }
+// Lelegam: night/day toggle shown in the reader's chat header.
+topBarTheme: IconButton(topBarSearch) {
+	icon: icon {{ "menu/night_mode", menuIconFg }};
+	iconOver: icon {{ "menu/night_mode", menuIconFgOver }};
+	iconPosition: point(8px, 15px);
+}
 topBarInfoActive: icon {{ "top_bar_profile", windowActiveTextFg }};
 topBarActionSkip: 10px;
 

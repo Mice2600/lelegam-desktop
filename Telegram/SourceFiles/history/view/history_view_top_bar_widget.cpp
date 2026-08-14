@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_top_bar_widget.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+#include "window/themes/window_theme.h" // Lelegam: reader night/day toggle.
 #include "history/history.h"
 #include "history/view/history_view_send_action.h"
 #include "boxes/add_contact_box.h"
@@ -125,6 +127,7 @@ TopBarWidget::TopBarWidget(
 , _call(this, st::topBarCall)
 , _groupCall(this, st::topBarGroupCall)
 , _search(this, st::topBarSearch)
+, _themeToggle(this, st::topBarTheme)
 , _infoToggle(this, st::topBarInfo)
 , _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
@@ -154,6 +157,19 @@ TopBarWidget::TopBarWidget(
 	_menuToggle->addClickHandler([=](auto) { showPeerMenu(); });
 	_menuToggle->setAcceptBoth(true, true);
 	_infoToggle->setClickedCallback([=] { toggleInfoSection(); });
+	// Lelegam: quick night/day switch in the reader header.
+	_themeToggle->setClickedCallback([=] {
+		// Lelegam: the reader's manual day/night toggle must not be blocked by
+		// "follow system dark mode" (which pins ChatBackground::nightModeChangeAllowed
+		// to false and makes ToggleNightMode a silent no-op). Stop following the
+		// system so the manual switch always takes effect.
+		if (Core::App().settings().systemDarkModeEnabled()) {
+			Core::App().settings().setSystemDarkModeEnabled(false);
+			Core::App().saveSettingsDelayed();
+		}
+		Window::Theme::ToggleNightMode();
+		Window::Theme::KeepApplied();
+	});
 	_back->setAcceptBoth();
 	_back->addClickHandler([=](Qt::MouseButton) {
 		InvokeQueued(_back.data(), [=] { backClicked(); });
@@ -1156,6 +1172,10 @@ void TopBarWidget::updateControlsGeometry() {
 	if (!_search->isHidden()) {
 		_rightTaken += _search->width() + st::topBarCallSkip;
 	}
+	_themeToggle->moveToRight(_rightTaken, otherButtonsTop); // Lelegam.
+	if (!_themeToggle->isHidden()) {
+		_rightTaken += _themeToggle->width();
+	}
 
 	updateMembersShowArea();
 }
@@ -1183,7 +1203,7 @@ void TopBarWidget::updateControlsVisibility() {
 	}
 	_clear->show();
 	_delete->setVisible(_canDelete);
-	_forward->setVisible(_canForward);
+	_forward->setVisible(_canForward && !Lelegam::Reader::Active());
 	_sendNow->setVisible(_canSendNow);
 
 	const auto isOneColumn = _controller->adaptive().isOneColumn();
@@ -1263,9 +1283,17 @@ void TopBarWidget::updateControlsVisibility() {
 			_jumpToDate->show(anim::type::normal);
 		}
 	}
+	// Lelegam: a reader archive is read-only — no calls and no per-chat menu
+	// (its actions all mutate the account). Search and the info panel stay, and
+	// a night/day toggle is offered in place of the menu.
+	const auto readerActive = Lelegam::Reader::Active();
+	_themeToggle->setVisible(readerActive
+		&& historyMode
+		&& !_chooseForReportReason);
 	_menuToggle->setVisible(hasMenu
 		&& !_chooseForReportReason
-		&& (_narrowRatio < 1.));
+		&& (_narrowRatio < 1.)
+		&& !readerActive);
 	_infoToggle->setVisible(hasInfo
 		&& !isOneColumn
 		&& _controller->canShowThirdSection()
@@ -1283,7 +1311,8 @@ void TopBarWidget::updateControlsVisibility() {
 	}();
 	_call->setVisible(historyMode
 		&& callsEnabled
-		&& !_chooseForReportReason);
+		&& !_chooseForReportReason
+		&& !readerActive);
 	const auto groupCallsEnabled = [&] {
 		if (const auto peer = _activeChat.key.peer()) {
 			if (!peer->isUser() && peer->canManageGroupCall()) {
@@ -1297,7 +1326,8 @@ void TopBarWidget::updateControlsVisibility() {
 	}();
 	_groupCall->setVisible(historyMode
 		&& groupCallsEnabled
-		&& !_chooseForReportReason);
+		&& !_chooseForReportReason
+		&& !readerActive);
 
 	if (_membersShowArea) {
 		_membersShowArea->setVisible(!_chooseForReportReason);

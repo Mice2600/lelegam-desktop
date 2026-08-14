@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_peer.h"
+#include "lelegam_config.h" // Lelegam: LELEGAM_IGNORE_RESTRICTIONS.
 
 #include "api/api_sensitive_content.h"
 #include "data/data_user.h"
@@ -633,9 +634,14 @@ auto PeerData::unavailableReasons() const
 }
 
 QString PeerData::computeUnavailableReason() const {
+#if LELEGAM_IGNORE_RESTRICTIONS
+	// Lelegam: ignore client-side restriction reasons; open all channels.
+	return QString();
+#else
 	return Data::UnavailableReason::Compute(
 		&session(),
 		unavailableReasons());
+#endif // LELEGAM_IGNORE_RESTRICTIONS
 }
 
 bool PeerData::hasSensitiveContent() const {

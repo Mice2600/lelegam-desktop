@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_main_menu.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "apiwrap.h"
 #include "base/event_filter.h"
 #include "base/qt_signal_producer.h"
@@ -345,10 +347,17 @@ MainMenu::MainMenu(
 	setAttribute(Qt::WA_OpaquePaintEvent);
 
 	setupUserpicButton();
-	setupAccountsToggle();
-	setupSetEmojiStatus();
-	setupAccounts();
-	setupArchive();
+	// Lelegam: a reader shows the archived account's name and photo, but it is
+	// not a live account — no emoji status, no adding accounts, no archive.
+	if (!Lelegam::Reader::Active()) {
+		setupAccountsToggle();
+		setupSetEmojiStatus();
+		setupAccounts();
+		setupArchive();
+	} else {
+		_setEmojiStatus->hide();
+		_toggleAccounts->hide();
+	}
 	setupMenu();
 
 	const auto shadow = Ui::CreateChild<Ui::PlainShadow>(this);
@@ -659,7 +668,30 @@ void MainMenu::setupMenu() {
 			st::mainMenuButton,
 			std::move(descriptor));
 	};
-	if (!_controller->session().supportMode()) {
+	// Lelegam: a reader archive is not an account — no profile, create, contacts,
+	// calls, saved messages or settings. Only the theme toggle below remains.
+	const auto readerActive = Lelegam::Reader::Active();
+	if (readerActive) {
+		// The one reader action: bake the deletions made in this session into a
+		// fresh single-file archive next to this one. The current file is never
+		// modified (a running exe can't safely rewrite itself); this writes a new
+		// portable exe the user can keep instead.
+		addAction(
+			rpl::single(u"Save changes to new archive"_q),
+			{ &st::menuIconDownload }
+		)->setClickedCallback([=] {
+			if (!Lelegam::Reader::HasPendingChanges()) {
+				controller->showToast(u"No changes to save yet."_q);
+				return;
+			}
+			const auto path = Lelegam::Reader::DefaultSavePath();
+			const auto ok = !path.isEmpty()
+				&& Lelegam::Reader::SaveModifiedArchive(path);
+			controller->showToast(ok
+				? (u"Saved a new archive:\n"_q + path)
+				: u"Could not save the archive (is the folder writable?)."_q);
+		});
+	} else if (!_controller->session().supportMode()) {
 		_menu->add(
 			CreateButtonWithIcon(
 				_menu,
@@ -737,12 +769,14 @@ void MainMenu::setupMenu() {
 			_controller->session().supportTemplates().reload();
 		});
 	}
-	addAction(
-		tr::lng_menu_settings(),
-		{ &st::menuIconSettings }
-	)->setClickedCallback([=] {
-		controller->showSettings();
-	});
+	if (!readerActive) {
+		addAction(
+			tr::lng_menu_settings(),
+			{ &st::menuIconSettings }
+		)->setClickedCallback([=] {
+			controller->showSettings();
+		});
+	}
 
 	_nightThemeToggle = addAction(
 		tr::lng_menu_night_mode(),

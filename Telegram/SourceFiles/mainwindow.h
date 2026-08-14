@@ -126,6 +126,10 @@ private:
 
 	QPoint _lastMousePosition;
 
+	// Lelegam: guards the reader's "save changes before closing?" prompt so a
+	// second close click while the box is up does not stack another box.
+	bool _readerClosePromptShown = false;
+
 	object_ptr<Window::PasscodeLockWidget> _passcodeLock = { nullptr };
 	object_ptr<Window::SetupEmailLockWidget> _setupEmailLock = { nullptr };
 	object_ptr<Intro::Widget> _intro = { nullptr };

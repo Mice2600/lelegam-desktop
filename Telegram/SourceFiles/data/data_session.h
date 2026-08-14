@@ -146,6 +146,12 @@ struct RequestViewRepaint {
 	QRect rect;
 };
 
+// Lelegam: a captured previous version of an edited message.
+struct EditVersion {
+	TextWithEntities text;
+	TimeId date = 0;
+};
+
 class Session final {
 public:
 	using ViewElement = HistoryView::Element;
@@ -530,6 +536,15 @@ public:
 	// Returns true if item found and it is not detached.
 	bool updateExistingMessage(const MTPDmessage &data);
 	void updateEditedMessage(const MTPMessage &data);
+
+	// Lelegam: edit history — previous versions of edited messages.
+	void pushEditHistory(
+		not_null<HistoryItem*> item,
+		TextWithEntities previous,
+		TimeId date);
+	[[nodiscard]] int editHistoryCount(FullMsgId id);
+	[[nodiscard]] const std::vector<EditVersion> &editHistory(FullMsgId id);
+
 	void processMessages(
 		const QVector<MTPMessage> &data,
 		NewMessageType type);
@@ -1145,6 +1160,12 @@ private:
 		base::flat_set<not_null<HistoryItem*>>> _dependentMessages;
 	std::map<TimeId, base::flat_set<not_null<HistoryItem*>>> _ttlMessages;
 	base::Timer _ttlCheckTimer;
+
+	// Lelegam: persisted edit history keyed by message id.
+	void ensureEditHistoryLoaded();
+	void saveEditHistory();
+	base::flat_map<FullMsgId, std::vector<EditVersion>> _editHistory;
+	bool _editHistoryLoaded = false;
 
 	std::unordered_map<MsgId, not_null<HistoryItem*>> _nonChannelMessages;
 

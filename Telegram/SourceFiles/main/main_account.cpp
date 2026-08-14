@@ -27,6 +27,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "main/main_domain.h"
 #include "main/main_session_settings.h"
+#include "lelegam/reader/reader_mode.h"
 
 namespace Main {
 namespace {
@@ -419,8 +420,18 @@ void Account::startMtp(std::unique_ptr<MTP::Config> config) {
 	fields.config = std::move(config);
 	fields.deviceModel = Platform::DeviceModelPretty();
 	fields.systemVersion = Platform::SystemVersionPretty();
+
+	// An archive has no authorization and no home dc, but the instance is
+	// still asked for a main dc id all over the app — give it the default one
+	// so those queries answer instead of asserting. Nothing dials it.
+	const auto reader = Lelegam::Reader::Active();
+	if (reader && fields.mainDcId == MTP::Instance::Fields::kNotSetMainDc) {
+		fields.mainDcId = MTP::Instance::Fields::kDefaultMainDc;
+	}
 	_mtp = std::make_unique<MTP::Instance>(
-		MTP::Instance::Mode::Normal,
+		reader
+			? MTP::Instance::Mode::LocalReader
+			: MTP::Instance::Mode::Normal,
 		std::move(fields));
 
 	const auto writingKeys = _mtp->lifetime().make_state<bool>(false);

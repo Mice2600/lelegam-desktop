@@ -552,6 +552,8 @@ PRIVATE
     data/components/passkeys.h
     data/components/promo_suggestions.cpp
     data/components/promo_suggestions.h
+    data/components/local_follows.cpp
+    data/components/local_follows.h
     data/components/recent_peers.cpp
     data/components/recent_peers.h
     data/components/recent_shared_media_gifts.cpp
@@ -1220,6 +1222,15 @@ PRIVATE
     lang/lang_numbers_animation.h
     lang/lang_translator.cpp
     lang/lang_translator.h
+    lelegam/lelegam_ghost_mode.cpp
+    lelegam/lelegam_ghost_mode.h
+    lelegam/reader/reader_mode.cpp
+    lelegam/reader/reader_mode.h
+    lelegam/reader/reader_pack.cpp
+    lelegam/reader/reader_pack.h
+    lelegam/reader/reader_responder.cpp
+    lelegam/reader/reader_responder.h
+    lelegam/reader/reader_tl.h
     layout/layout_document_generic_preview.cpp
     layout/layout_document_generic_preview.h
     layout/layout_item_base.cpp

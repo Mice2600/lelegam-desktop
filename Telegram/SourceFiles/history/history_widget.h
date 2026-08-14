@@ -454,6 +454,7 @@ private:
 	void unblockUser();
 	void sendBotStartCommand();
 	void joinChannel();
+	void localFollowChannel(); // Lelegam: LELEGAM_LOCAL_FOLLOW.
 
 	void supportInitAutocomplete();
 	void supportInsertText(const QString &text);
@@ -821,6 +822,7 @@ private:
 	object_ptr<Ui::FlatButton> _unblock;
 	object_ptr<Ui::FlatButton> _botStart;
 	object_ptr<Ui::FlatButton> _joinChannel;
+	object_ptr<Ui::FlatButton> _localFollow; // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	object_ptr<Ui::FlatButton> _muteUnmute;
 	QPointer<Ui::IconButton> _giftToChannel;
 	QPointer<Ui::IconButton> _directMessage;

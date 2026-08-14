@@ -40,6 +40,10 @@ enum class Format {
 	Html,
 	Json,
 	HtmlAndJson,
+
+	// Lelegam: raw TL for the offline reader. Appended last — the value is
+	// persisted in saved export settings, so the existing ones must not move.
+	Reader,
 };
 
 class AbstractWriter {

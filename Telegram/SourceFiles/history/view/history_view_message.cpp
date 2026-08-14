@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/premium_preview_box.h"
 #include "boxes/share_box.h"
 #include "ui/effects/reaction_fly_animation.h"
+#include "ui/chat/chat_style_radius.h"
 #include "ui/text/text_utilities.h"
 #include "ui/text/text_extended_data.h"
 #include "ui/power_saving.h"
@@ -843,6 +844,18 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 	const auto item = data();
 	const auto media = this->media();
 
+	// Lelegam: fade the whole message if it was deleted-for-everyone but kept.
+	const auto locallyDeleted = item->isLocallyDeleted();
+	const auto savedOpacity = p.opacity();
+	const auto opacityGuard = gsl::finally([&] {
+		if (locallyDeleted) {
+			p.setOpacity(savedOpacity);
+		}
+	});
+	if (locallyDeleted) {
+		p.setOpacity(savedOpacity * 0.7);
+	}
+
 	const auto hasGesture = context.gestureHorizontal.translation
 		&& (context.gestureHorizontal.msgBareId == item->fullId().msg.bare);
 	if (hasGesture) {
@@ -1029,6 +1042,21 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 				},
 				.selection = mediaSelectionIntervals,
 			});
+
+		if (locallyDeleted) {
+			// Lelegam: strong red tint over the whole bubble so kept
+			// deleted-for-everyone messages are impossible to miss. Drawn at
+			// full opacity (over the fade); the message text is painted on top
+			// afterwards, so it stays readable.
+			p.save();
+			p.setRenderHint(QPainter::Antialiasing);
+			p.setOpacity(1.);
+			p.setPen(Qt::NoPen);
+			p.setBrush(QColor(226, 42, 42, 110));
+			const auto radius = Ui::BubbleRadiusLarge();
+			p.drawRoundedRect(g, radius, radius);
+			p.restore();
+		}
 
 		auto inner = g;
 		paintCommentsButton(p, inner, context);

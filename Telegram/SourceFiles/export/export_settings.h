@@ -9,11 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/flags.h"
 #include "base/flat_map.h"
+#include "export/output/export_output_abstract.h" // Output::Format (default).
 
 namespace Export {
-namespace Output {
-enum class Format;
-} // namespace Output
 
 struct MediaSettings {
 	bool validate() const;
@@ -78,7 +76,9 @@ struct Settings {
 
 	QString path;
 	bool forceSubPath = false;
-	Output::Format format = Output::Format();
+	// Lelegam: the reader pack is this fork's headline export, so it is the
+	// default. A previously saved choice still overrides this.
+	Output::Format format = Output::Format::Reader;
 
 	Types types = DefaultTypes();
 	Types fullChats = DefaultFullChats();

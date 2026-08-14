@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "lelegam_config.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "data/data_peer.h"
 #include "data/data_pts_waiter.h"
 #include "data/data_location.h"
@@ -86,6 +87,7 @@ enum class ChannelDataFlag : uint64 {
 	HasStarsPerMessage = (1ULL << 43),
 	StarsPerMessageKnown = (1ULL << 44),
 	HasActiveVideoStream = (1ULL << 45),
+	LocalFollow = (1ULL << 46), // Lelegam: client-only "secret follow" marker.
 };
 inline constexpr bool is_flag_type(ChannelDataFlag) { return true; };
 using ChannelDataFlags = base::flags<ChannelDataFlag>;
@@ -254,8 +256,21 @@ public:
 	[[nodiscard]] bool haveLeft() const {
 		return flags() & Flag::Left;
 	}
+	// Lelegam: client-only "secret follow" state. When set, the channel behaves
+	// as joined locally (amIn() reports true) without any server-side membership.
+	[[nodiscard]] bool locallyFollowed() const {
+#if LELEGAM_LOCAL_FOLLOW
+		return flags() & Flag::LocalFollow;
+#else
+		return false;
+#endif // LELEGAM_LOCAL_FOLLOW
+	}
+	// Lelegam: toggle the local-follow marker and emit ChannelAmIn so every
+	// amIn()-gated surface (chat list, join bar, composer) refreshes. Kept out of
+	// the server-sync flag mask, so a channel refresh never clears it.
+	void setLocallyFollowed(bool followed);
 	[[nodiscard]] bool amIn() const {
-		return !isForbidden() && !haveLeft();
+		return !isForbidden() && (!haveLeft() || locallyFollowed());
 	}
 	[[nodiscard]] bool addsSignature() const {
 		return flags() & Flag::Signatures;

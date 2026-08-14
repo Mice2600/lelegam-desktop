@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 
 #include "apiwrap.h"
+#include "api/api_sensitive_content.h" // Lelegam: force-enable NSFW content.
+#include "lelegam_config.h" // Lelegam: LELEGAM_ENABLE_NSFW_ACCOUNT.
 #include "api/api_peer_colors.h"
 #include "api/api_updates.h"
 #include "api/api_user_privacy.h"
@@ -35,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/location_pickers.h"
 #include "data/components/passkeys.h"
 #include "data/components/promo_suggestions.h"
+#include "data/components/local_follows.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "data/components/recent_peers.h"
 #include "data/components/recent_shared_media_gifts.h"
 #include "data/components/scheduled_messages.h"
@@ -114,6 +117,7 @@ Session::Session(
 , _sendAsPeers(std::make_unique<SendAsPeers>(this))
 , _attachWebView(std::make_unique<InlineBots::AttachWebView>(this))
 , _recentPeers(std::make_unique<Data::RecentPeers>(this))
+, _localFollows(std::make_unique<Data::LocalFollows>(this)) // Lelegam.
 , _recentSharedGifts(std::make_unique<Data::RecentSharedMediaGifts>(this))
 , _giftAuctions(std::make_unique<Data::GiftAuctions>(this))
 , _scheduledMessages(std::make_unique<Data::ScheduledMessages>(this))
@@ -227,6 +231,12 @@ Session::Session(
 		data().stickers().notifyUpdated(Data::StickersType::Emoji);
 		data().stickers().notifySavedGifsUpdated();
 		DEBUG_LOG(("Init: Account stored data load finished."));
+
+		// Lelegam: try to enable NSFW content on the account server-side (like
+		// Nicegram) so the server delivers restricted content.
+#if LELEGAM_ENABLE_NSFW_ACCOUNT
+		api().sensitiveContent().lelegamForceEnable();
+#endif // LELEGAM_ENABLE_NSFW_ACCOUNT
 	});
 
 #ifndef TDESKTOP_DISABLE_SPELLCHECK
@@ -318,7 +328,14 @@ rpl::producer<> Session::downloaderTaskFinished() const {
 }
 
 bool Session::premium() const {
+#if LELEGAM_FAKE_PREMIUM
+	// Lelegam: report Premium so client-side premium gates (custom emoji in
+	// messages + reactions, premium stickers, locked sets) all unlock. The
+	// server still enforces real Premium for actual delivery.
+	return true;
+#else
 	return _user->isPremium();
+#endif // LELEGAM_FAKE_PREMIUM
 }
 
 bool Session::premiumPossible() const {

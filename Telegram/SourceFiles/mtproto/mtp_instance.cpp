@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/core_settings.h"
 #include "lang/lang_instance.h"
 #include "lang/lang_cloud_manager.h"
+#include "lelegam/reader/reader_responder.h" // Mode::LocalReader.
 #include "base/unixtime.h"
 #include "base/call_delayed.h"
 #include "base/timer.h"
@@ -169,6 +170,9 @@ public:
 	}
 	bool isKeysDestroyer() const {
 		return (_mode == Instance::Mode::KeysDestroyer);
+	}
+	bool isLocalReader() const {
+		return (_mode == Instance::Mode::LocalReader);
 	}
 
 	void scheduleKeyDestroy(ShiftedDcId shiftedDcId);
@@ -373,6 +377,12 @@ Instance::Private::Private(
 }
 
 void Instance::Private::start() {
+	if (isLocalReader()) {
+		// No sessions and no config loader: nothing here ever reaches a
+		// socket, and requests are answered from the archive instead.
+		_checkDelayedTimer.setCallback([this] { checkDelayedRequests(); });
+		return;
+	}
 	if (isKeysDestroyer()) {
 		for (const auto &[shiftedDcId, dc] : _dcenters) {
 			startSession(shiftedDcId);
@@ -511,7 +521,7 @@ rpl::producer<DcId> Instance::Private::mainDcIdValue() const {
 }
 
 void Instance::Private::requestConfig() {
-	if (_configLoader || isKeysDestroyer()) {
+	if (_configLoader || isKeysDestroyer() || isLocalReader()) {
 		return;
 	}
 	_configLoader = std::make_unique<ConfigLoader>(
@@ -620,6 +630,11 @@ void Instance::Private::restart(ShiftedDcId shiftedDcId) {
 }
 
 int32 Instance::Private::dcstate(ShiftedDcId shiftedDcId) {
+	if (isLocalReader()) {
+		// The archive is always "connected" — there is nothing to connect to,
+		// and the connection state widget should stay out of the way.
+		return ConnectedState;
+	}
 	if (!shiftedDcId) {
 		Assert(_mainSession != nullptr);
 		return _mainSession->getState();
@@ -637,6 +652,9 @@ int32 Instance::Private::dcstate(ShiftedDcId shiftedDcId) {
 }
 
 QString Instance::Private::dctransport(ShiftedDcId shiftedDcId) {
+	if (isLocalReader()) {
+		return QString();
+	}
 	if (!shiftedDcId) {
 		Assert(_mainSession != nullptr);
 		return _mainSession->transport();
@@ -653,6 +671,9 @@ QString Instance::Private::dctransport(ShiftedDcId shiftedDcId) {
 }
 
 void Instance::Private::ping() {
+	if (isLocalReader()) {
+		return;
+	}
 	getSession(0)->ping();
 }
 
@@ -1016,6 +1037,18 @@ void Instance::Private::sendRequest(
 		crl::time msCanWait,
 		bool needsLayer,
 		mtpRequestId afterRequestId) {
+	if (isLocalReader()) {
+		// The single seam the whole offline reader hangs off: answer from the
+		// archive instead of sending. The callbacks are stored the usual way,
+		// so the reply comes back through processCallback exactly as a real
+		// one would. Deliberately not registered by dc — with no sessions to
+		// cancel against, cancel() must not go looking for one.
+		request->requestId = requestId;
+		storeRequest(requestId, request, std::move(callbacks));
+		Lelegam::Reader::HandleRequest(_instance, requestId, request);
+		return;
+	}
+
 	const auto session = getSession(shiftedDcId);
 
 	request->requestId = requestId;

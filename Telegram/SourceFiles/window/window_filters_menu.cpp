@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_premium_limits.h"
 #include "data/data_unread_value.h"
 #include "lang/lang_keys.h"
+#include "lelegam/lelegam_ghost_mode.h" // Lelegam: Ghost Mode side-bar switch.
 #include "ui/filter_icons.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/wrap/vertical_layout_reorder.h"
@@ -39,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 #include "styles/style_layers.h" // attentionBoxButton
 #include "styles/style_menu_icons.h"
+#include "styles/style_filter_icons.h" // Lelegam: st::lelegamGhost.
 
 namespace Window {
 
@@ -49,6 +51,7 @@ FiltersMenu::FiltersMenu(
 , _parent(parent)
 , _outer(_parent)
 , _menu(&_outer, TextWithEntities(), st::windowFiltersMainMenu)
+, _ghost(&_outer, TextWithEntities{ u"Ghost"_q }, st::windowFiltersButton)
 , _scroll(&_outer)
 , _container(
 	_scroll.setOwnedWidget(
@@ -66,6 +69,7 @@ FiltersMenu::~FiltersMenu() = default;
 
 void FiltersMenu::setup() {
 	setupMainMenuIcon();
+	setupGhostButton(); // Lelegam
 	_menu.setAccessibleName(tr::lng_main_menu(tr::now));
 
 	_outer.setAttribute(Qt::WA_OpaquePaintEvent);
@@ -84,8 +88,12 @@ void FiltersMenu::setup() {
 		_outer.setGeometry({ 0, 0, width, height });
 		_menu.resizeToWidth(width);
 		_menu.move(0, 0);
-		_scroll.setGeometry(
-			{ 0, _menu.height(), width, height - _menu.height() });
+		// Lelegam: Ghost sits under the main-menu button and above the scroll,
+		// so it stays put while the folder list scrolls beneath it.
+		_ghost.resizeToWidth(width);
+		_ghost.move(0, _menu.height());
+		const auto top = _menu.height() + _ghost.height();
+		_scroll.setGeometry({ 0, top, width, height - top });
 		_container->resizeToWidth(width);
 		_container->move(0, 0);
 	}, _outer.lifetime());
@@ -124,6 +132,24 @@ void FiltersMenu::setup() {
 
 	_menu.setClickedCallback([=] {
 		_session->widget()->showMainMenu();
+	});
+}
+
+// Lelegam: the Ghost Mode switch at the top of the folders side bar. Reuses the
+// filter-button look, so it reads as a peer of "All Chats"; "active" styling is
+// what marks Ghost Mode as on.
+void FiltersMenu::setupGhostButton() {
+	_ghost.setIconOverride(&st::lelegamGhost, &st::lelegamGhostActive);
+	_ghost.show();
+
+	Lelegam::GhostModeValue(
+	) | rpl::on_next([=](bool on) {
+		_ghost.setActive(on);
+		_ghost.setAccessibleName(on ? u"Ghost Mode on"_q : u"Ghost Mode off"_q);
+	}, _outer.lifetime());
+
+	_ghost.setClickedCallback([=] {
+		Lelegam::ToggleGhostMode(_session);
 	});
 }
 

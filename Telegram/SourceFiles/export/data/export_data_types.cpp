@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "export/export_settings.h"
 #include "export/output/export_output_file.h"
 #include "base/base_file_utilities.h"
+#include "lelegam/reader/reader_tl.h" // Lelegam: raw TL capture for the reader.
 #include "ui/text/format_values.h"
 #include "core/mime_type.h"
 #include "core/utils.h"
@@ -1119,6 +1120,7 @@ PeerId User::id() const {
 
 User ParseUser(const MTPUser &data) {
 	auto result = User();
+	result.rawTl = Lelegam::Reader::SerializeTl(data); // Lelegam.
 	result.info = ParseContactInfo(data);
 	data.match([&](const MTPDuser &data) {
 		result.bareId = data.vid().v;
@@ -1172,6 +1174,7 @@ PeerId Chat::id() const {
 
 Chat ParseChat(const MTPChat &data) {
 	auto result = Chat();
+	result.rawTl = Lelegam::Reader::SerializeTl(data); // Lelegam.
 	data.match([&](const MTPDchat &data) {
 		result.bareId = data.vid().v;
 		result.title = ParseString(data.vtitle());
@@ -1250,6 +1253,16 @@ const User *Peer::user() const {
 }
 const Chat *Peer::chat() const {
 	return std::get_if<Chat>(&data);
+}
+
+const QByteArray &Peer::rawTl() const { // Lelegam.
+	if (const auto user = this->user()) {
+		return user->rawTl;
+	} else if (const auto chat = this->chat()) {
+		return chat->rawTl;
+	}
+	static const auto kEmpty = QByteArray();
+	return kEmpty;
 }
 
 PeerId Peer::id() const {
@@ -1902,6 +1915,9 @@ Message ParseMessage(
 		const MTPMessage &data,
 		const QString &mediaFolder) {
 	auto result = Message();
+	// Lelegam: every message in the export funnels through here, so this is the
+	// one place the reader's copy has to be taken.
+	result.rawTl = Lelegam::Reader::SerializeTl(data);
 	data.match([&](const auto &data) {
 		result.id = data.vid().v;
 		if constexpr (!MTPDmessageEmpty::Is<decltype(data)>()) {

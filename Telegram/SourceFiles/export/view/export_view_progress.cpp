@@ -20,7 +20,7 @@ namespace Export {
 namespace View {
 namespace {
 
-constexpr auto kShowSkipFileTimeout = 5 * crl::time(1000);
+constexpr auto kShowSkipFileTimeout = 1 * crl::time(1000); // Lelegam: was 5s.
 
 } // namespace
 

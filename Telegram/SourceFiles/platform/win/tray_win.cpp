@@ -135,9 +135,18 @@ bool DarkTasbarValueValid/* = false*/;
 		? ScaledLogoNoMargin
 		: ScaledLogo;
 
+	// Lelegam: the tray ("working") icon is ALWAYS our colored plane (with the purple
+	// L), even in monochrome/dark mode, so it's visibly our branding — not the stock
+	// monochrome paper plane. The taskbar/window keep the full round logo (separate).
+	static const auto LelegamPlane = QImage(u":/gui/art/logo_plane.png"_q);
 	auto result = [&] {
 		if (const auto it = scaled.find(args.size); it != scaled.end()) {
 			return it->second;
+		} else if (!LelegamPlane.isNull()) {
+			return scaled.emplace(
+				args.size,
+				LelegamPlane.scaledToWidth(args.size, Qt::SmoothTransformation)
+			).first->second;
 		} else if (monochrome && darkMode) {
 			return MonochromeIconFor(args.size, *darkMode);
 		}

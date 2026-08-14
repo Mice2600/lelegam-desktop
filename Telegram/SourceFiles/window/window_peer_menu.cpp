@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "window/window_peer_menu.h"
 
+#include "lelegam_config.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "base/call_delayed.h"
 #include "menu/menu_check_item.h"
 #include "boxes/about_box.h"
@@ -279,6 +280,7 @@ private:
 	void addDeleteChat();
 	void addLeaveChat();
 	void addJoinChat();
+	void addLocalFollow(); // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	void addTopicLink();
 	void addManageTopic();
 	void addManageChat();
@@ -403,6 +405,23 @@ void TogglePinnedThread(
 
 	owner->setChatPinned(entry, FilterId(), isPinned);
 	if (const auto history = entry->asHistory()) {
+#if LELEGAM_LOCAL_FOLLOW
+		// Local follow: keep pin state purely client-side. Sending
+		// messages.ToggleDialogPin would create a server-synced pinned dialog for
+		// a channel we never joined, revealing it on the account's other clients.
+		const auto followed = history->peer->asChannel()
+			&& history->peer->asChannel()->locallyFollowed();
+		if (followed) {
+			owner->notifyPinnedDialogsOrderUpdated();
+			if (onToggled) {
+				onToggled();
+			}
+			if (isPinned) {
+				controller->content()->dialogsToUp();
+			}
+			return;
+		}
+#endif // LELEGAM_LOCAL_FOLLOW
 		const auto flags = isPinned
 			? MTPmessages_ToggleDialogPin::Flag::f_pinned
 			: MTPmessages_ToggleDialogPin::Flag(0);
@@ -795,6 +814,14 @@ void Filler::addLeaveChat() {
 	if (_topic || _sublist || !channel || !channel->amIn()) {
 		return;
 	}
+#if LELEGAM_LOCAL_FOLLOW
+	// A locally-followed channel is not a real member — offer Unfollow (via
+	// addLocalFollow), never the server-side Leave, which would try to leave a
+	// channel we never joined.
+	if (channel->locallyFollowed()) {
+		return;
+	}
+#endif // LELEGAM_LOCAL_FOLLOW
 	_addAction({
 		.text = (_peer->isMegagroup()
 			? tr::lng_profile_leave_group(tr::now)
@@ -803,6 +830,24 @@ void Filler::addLeaveChat() {
 		.icon = &st::menuIconLeaveAttention,
 		.isAttention = true,
 	});
+}
+
+void Filler::addLocalFollow() {
+#if LELEGAM_LOCAL_FOLLOW
+	const auto channel = _peer->asChannel();
+	if (_topic || _sublist || !channel) {
+		return;
+	}
+	if (channel->locallyFollowed()) {
+		_addAction(u"Unfollow (local)"_q, [=] {
+			channel->session().api().unfollowChannelLocally(channel);
+		}, &st::menuIconRemove);
+	} else if (!channel->amIn()) {
+		_addAction(u"Follow locally"_q, [=] {
+			channel->session().api().localFollowChannel(channel);
+		}, &st::menuIconAddToFolder);
+	}
+#endif // LELEGAM_LOCAL_FOLLOW
 }
 
 void Filler::addJoinChat() {
@@ -1517,6 +1562,7 @@ void Filler::fillChatsListActions() {
 	} else {
 		addJoinChat();
 	}
+	addLocalFollow(); // Lelegam: Follow locally / Unfollow (local).
 }
 
 void Filler::addVideoChat() {
@@ -1562,6 +1608,7 @@ void Filler::fillContextMenuActions() {
 	addClearHistory();
 	addDeleteChat();
 	addLeaveChat();
+	addLocalFollow(); // Lelegam: Unfollow (local) from the chat-list menu.
 	addDeleteTopic();
 }
 
@@ -1585,6 +1632,7 @@ void Filler::fillHistoryActions() {
 	addClearHistory();
 	addDeleteChat();
 	addLeaveChat();
+	addLocalFollow(); // Lelegam: Unfollow (local) from the open-channel menu.
 }
 
 void Filler::fillProfileActions() {
@@ -1610,6 +1658,7 @@ void Filler::fillProfileActions() {
 	addBlockUser();
 	addReport();
 	addLeaveChat();
+	addLocalFollow(); // Lelegam: Follow locally / Unfollow (local).
 	addDeleteContact();
 	addDeleteTopic();
 }

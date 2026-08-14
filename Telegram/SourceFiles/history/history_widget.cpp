@@ -6,6 +6,8 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/history_widget.h"
+#include "lelegam_config.h" // Lelegam: LELEGAM_ALLOW_PREMIUM_EMOJI.
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
 
 #include "api/api_editing.h"
 #include "api/api_bot.h"
@@ -270,6 +272,10 @@ HistoryWidget::HistoryWidget(
 	this,
 	tr::lng_profile_join_channel(tr::now).toUpper(),
 	st::historyComposeButton)
+, _localFollow( // Lelegam: LELEGAM_LOCAL_FOLLOW.
+	this,
+	u"FOLLOW LOCALLY"_q,
+	st::historyComposeButton)
 , _muteUnmute(
 	this,
 	tr::lng_channel_mute(tr::now).toUpper(),
@@ -389,6 +395,7 @@ HistoryWidget::HistoryWidget(
 	_unblock->addClickHandler([=] { unblockUser(); });
 	_botStart->addClickHandler([=] { sendBotStartCommand(); });
 	_joinChannel->addClickHandler([=] { joinChannel(); });
+	_localFollow->addClickHandler([=] { localFollowChannel(); }); // Lelegam.
 	_muteUnmute->addClickHandler([=] { toggleMuteUnmute(); });
 	setupGiftToChannelButton();
 	setupDirectMessageButton();
@@ -546,6 +553,7 @@ HistoryWidget::HistoryWidget(
 	_unblock->hide();
 	_botStart->hide();
 	_joinChannel->hide();
+	_localFollow->hide(); // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	_muteUnmute->hide();
 	_reportMessages->hide();
 
@@ -1990,6 +1998,12 @@ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
 	controller()->hideLayer(anim::type::normal);
 	if (const auto info = data.document->sticker()
 		; info && info->setType == Data::StickersType::Emoji) {
+#if LELEGAM_ALLOW_PREMIUM_EMOJI
+		// Lelegam: always insert custom/animated emoji into the input.
+		if (!_field->isHidden()) {
+			Data::InsertCustomEmoji(_field.data(), data.document);
+		}
+#else
 		if (data.document->isPremiumEmoji()
 			&& !session().premium()
 			&& (!_peer
@@ -2000,6 +2014,7 @@ void HistoryWidget::fileChosen(ChatHelpers::FileChosen &&data) {
 		} else if (!_field->isHidden()) {
 			Data::InsertCustomEmoji(_field.data(), data.document);
 		}
+#endif // LELEGAM_ALLOW_PREMIUM_EMOJI
 	} else if (_history) {
 		controller()->sendingAnimation().appendSending(
 			data.messageSendingFrom);
@@ -3378,6 +3393,9 @@ bool HistoryWidget::canWriteMessage() const {
 void HistoryWidget::updateControlsVisibility() {
 	auto fieldDisabledRemoved = (_fieldDisabled != nullptr);
 	const auto hideExtraButtons = _fieldCharsCountManager.isLimitExceeded();
+	// Lelegam: a reader archive is read-only — route through the "restricted"
+	// branch below with no restriction button, so every compose control hides.
+	const auto readerActive = Lelegam::Reader::Active();
 	const auto guard = gsl::finally([&] {
 		if (fieldDisabledRemoved) {
 			_fieldDisabled = nullptr;
@@ -3420,7 +3438,8 @@ void HistoryWidget::updateControlsVisibility() {
 	if (_subsectionTabs) {
 		_subsectionTabs->show();
 	}
-	if (isChoosingTheme()
+	if (readerActive
+		|| isChoosingTheme()
 		|| (!editingMessage()
 			&& (isSearching()
 				|| isBlocked()
@@ -3439,11 +3458,15 @@ void HistoryWidget::updateControlsVisibility() {
 			};
 			toggleOne(_reportMessages);
 			toggleOne(_joinChannel);
+			toggleOne(_localFollow); // Lelegam: hidden unless re-shown below.
 			toggleOne(_muteUnmute);
 			toggleOne(_botStart);
 			toggleOne(_unblock);
 		};
-		if (isChoosingTheme()) {
+		if (readerActive) {
+			// Pure reader: hide the compose bar and every restriction button.
+			toggle(nullptr);
+		} else if (isChoosingTheme()) {
 			_chooseTheme->show();
 			setInnerFocus();
 			toggle(nullptr);
@@ -3453,6 +3476,15 @@ void HistoryWidget::updateControlsVisibility() {
 			toggle(_unblock);
 		} else if (isJoinChannel()) {
 			toggle(_joinChannel);
+#if LELEGAM_LOCAL_FOLLOW
+			// Lelegam: offer "Follow locally" beside JOIN for public channels.
+			if (const auto channel = _peer ? _peer->asChannel() : nullptr) {
+				if (!channel->locallyFollowed() && _localFollow->isHidden()) {
+					_localFollow->clearState();
+					_localFollow->show();
+				}
+			}
+#endif // LELEGAM_LOCAL_FOLLOW
 		} else if (isMuteUnmute()) {
 			toggle(_muteUnmute);
 		} else if (isBotStart()) {
@@ -4967,6 +4999,15 @@ void HistoryWidget::joinChannel() {
 	session().api().joinChannel(_peer->asChannel());
 }
 
+void HistoryWidget::localFollowChannel() { // Lelegam: LELEGAM_LOCAL_FOLLOW.
+	if (!_peer || !_peer->isChannel()) {
+		updateControlsVisibility();
+		return;
+	}
+	session().api().localFollowChannel(_peer->asChannel());
+	updateControlsVisibility();
+}
+
 void HistoryWidget::toggleMuteUnmute() {
 	const auto wasMuted = _history->muted();
 	const auto muteForSeconds = Data::MuteValue{
@@ -6149,7 +6190,30 @@ void HistoryWidget::moveFieldControls() {
 		_botStart->height());
 	_botStart->setGeometry(fullWidthButtonRect);
 	_unblock->setGeometry(fullWidthButtonRect);
+#if LELEGAM_LOCAL_FOLLOW
+	// Base the split on channel STATE (isJoinChannel), not the button's current
+	// visibility — the layout can run before the button is shown, and using
+	// isHidden() there made FOLLOW LOCALLY paint full-width over JOIN CHANNEL.
+	if (isJoinChannel()) {
+		// Split the bar: JOIN CHANNEL on the left, FOLLOW LOCALLY on the right.
+		const auto half = fullWidthButtonRect.width() / 2;
+		_joinChannel->setGeometry(myrtlrect(
+			0,
+			fullWidthButtonRect.y(),
+			half,
+			fullWidthButtonRect.height()));
+		_localFollow->setGeometry(myrtlrect(
+			half,
+			fullWidthButtonRect.y(),
+			fullWidthButtonRect.width() - half,
+			fullWidthButtonRect.height()));
+	} else {
+		_joinChannel->setGeometry(fullWidthButtonRect);
+		_localFollow->setGeometry(fullWidthButtonRect);
+	}
+#else
 	_joinChannel->setGeometry(fullWidthButtonRect);
+#endif // LELEGAM_LOCAL_FOLLOW
 	_muteUnmute->setGeometry(fullWidthButtonRect);
 	_reportMessages->setGeometry(fullWidthButtonRect);
 	if (_sendRestriction) {

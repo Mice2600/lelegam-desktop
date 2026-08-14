@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "data/data_histories.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: persistent reader delete.
+
 #include "api/api_text_entities.h"
 #include "data/business/data_shortcut_messages.h"
 #include "data/components/scheduled_messages.h"
@@ -29,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_helpers.h"
 #include "history/view/history_view_element.h"
 #include "core/application.h"
+#include "core/core_settings.h"
 #include "apiwrap.h"
 
 namespace Data {
@@ -720,6 +723,19 @@ void Histories::sendReadRequest(not_null<History*> history, State &state) {
 			sendReadRequests();
 			finish();
 		};
+		const auto followedChannel = [&] {
+			const auto channel = history->peer->asChannel();
+			return channel && channel->locallyFollowed();
+		}();
+		if (Core::App().settings().ghostMode() || followedChannel) {
+			// Lelegam ghost mode / local follow: never tell the server we read
+			// anything, so senders don't see the "read" mark and a secretly
+			// followed channel produces no read-position activity. Finish locally
+			// (on the next event-loop tick, like a real response) so unread badges
+			// clear and request bookkeeping stays consistent.
+			crl::on_main(&session(), finished);
+			return mtpRequestId(0);
+		}
 		if (const auto channel = history->peer->asChannel()) {
 			return session().api().request(MTPchannels_ReadHistory(
 				channel->inputChannel(),
@@ -918,7 +934,10 @@ void Histories::deleteMessagesByDates(
 	history->destroyMessagesByDates(minDate, maxDate);
 }
 
-void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
+void Histories::deleteMessages(
+		const MessageIdsList &ids,
+		bool revoke,
+		bool keepLocal) {
 	auto remove = std::vector<not_null<HistoryItem*>>();
 	remove.reserve(ids.size());
 	base::flat_map<not_null<History*>, QVector<MTPint>> idsByPeer;
@@ -988,7 +1007,21 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 		const auto history = item->history();
 		const auto wasLast = (history->lastMessage() == item);
 		const auto wasInChats = (history->chatListMessage() == item);
-		item->destroy();
+		if (Lelegam::Reader::Active()) {
+			// Reader: a delete is permanent — record it so the message stays
+			// gone when the archive is reopened, then remove it now.
+			if (item->isRegular()) {
+				Lelegam::Reader::RecordDeleted(
+					history->peer->id.value,
+					item->id.bare);
+			}
+			item->destroy();
+		} else if (keepLocal) {
+			// Lelegam: deleted for the other side, but kept here marked red.
+			item->markLocallyDeleted();
+		} else {
+			item->destroy();
+		}
 
 		if (wasLast || wasInChats) {
 			history->requestChatListMessage();

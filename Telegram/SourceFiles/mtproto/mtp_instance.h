@@ -53,6 +53,11 @@ public:
 	enum class Mode {
 		Normal,
 		KeysDestroyer,
+
+		// Lelegam: offline reader. No sessions, no sockets, no config —
+		// requests are answered locally from an exported archive.
+		// See lelegam/reader/reader_mode.h.
+		LocalReader,
 	};
 
 	Instance(Mode mode, Fields &&fields);

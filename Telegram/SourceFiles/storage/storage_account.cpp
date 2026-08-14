@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/application.h"
 #include "core/core_settings.h"
 #include "core/file_location.h"
+#include "data/components/local_follows.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "data/components/recent_peers.h"
 #include "data/components/top_peers.h"
 #include "data/stickers/data_stickers.h"
@@ -101,6 +102,7 @@ enum { // Local Storage Keys
 	lskMediaLastPlaybackPositions = 0x1c, // no data
 	lskBotStorages = 0x1d, // data: PeerId botId
 	lskPrefs = 0x1e, // no data
+	lskLocalFollows = 0x1f, // data: FileKey (Lelegam: LELEGAM_LOCAL_FOLLOW)
 };
 
 auto EmptyMessageDraftSources()
@@ -359,6 +361,7 @@ Account::ReadMapResult Account::readMapWith(
 	quint64 legacyBackgroundKeyDay = 0, legacyBackgroundKeyNight = 0;
 	quint64 userSettingsKey = 0, recentHashtagsAndBotsKey = 0, exportSettingsKey = 0;
 	quint64 searchSuggestionsKey = 0;
+	quint64 localFollowsKey = 0; // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	quint64 roundPlaceholderKey = 0;
 	quint64 inlineBotsDownloadsKey = 0;
 	quint64 mediaLastPlaybackPositionsKey = 0;
@@ -474,6 +477,9 @@ Account::ReadMapResult Account::readMapWith(
 		case lskSearchSuggestions: {
 			map.stream >> searchSuggestionsKey;
 		} break;
+		case lskLocalFollows: { // Lelegam: LELEGAM_LOCAL_FOLLOW.
+			map.stream >> localFollowsKey;
+		} break;
 		case lskRoundPlaceholder: {
 			map.stream >> roundPlaceholderKey;
 		} break;
@@ -539,6 +545,8 @@ Account::ReadMapResult Account::readMapWith(
 	_recentHashtagsAndBotsKey = recentHashtagsAndBotsKey;
 	_exportSettingsKey = exportSettingsKey;
 	_searchSuggestionsKey = searchSuggestionsKey;
+	_localFollowsKey = localFollowsKey; // Lelegam: LELEGAM_LOCAL_FOLLOW.
+	LOG(("LocalFollow: readMap localFollowsKey=%1").arg(_localFollowsKey));
 	_roundPlaceholderKey = roundPlaceholderKey;
 	_inlineBotsDownloadsKey = inlineBotsDownloadsKey;
 	_mediaLastPlaybackPositionsKey = mediaLastPlaybackPositionsKey;
@@ -654,6 +662,7 @@ void Account::writeMap() {
 		mapSize += sizeof(quint32) + 3 * sizeof(quint64);
 	}
 	if (_searchSuggestionsKey) mapSize += sizeof(quint32) + sizeof(quint64);
+	if (_localFollowsKey) mapSize += sizeof(quint32) + sizeof(quint64); // Lelegam.
 	if (!_webviewStorageIdBots.token.isEmpty()
 		|| !_webviewStorageIdOther.token.isEmpty()) {
 		mapSize += sizeof(quint32)
@@ -730,6 +739,10 @@ void Account::writeMap() {
 		mapData.stream << quint32(lskSearchSuggestions);
 		mapData.stream << quint64(_searchSuggestionsKey);
 	}
+	if (_localFollowsKey) { // Lelegam: LELEGAM_LOCAL_FOLLOW.
+		mapData.stream << quint32(lskLocalFollows);
+		mapData.stream << quint64(_localFollowsKey);
+	}
 	if (!_webviewStorageIdBots.token.isEmpty()
 		|| !_webviewStorageIdOther.token.isEmpty()) {
 		mapData.stream << quint32(lskWebviewTokens);
@@ -786,6 +799,7 @@ void Account::reset() {
 	_legacyBackgroundKeyDay = _legacyBackgroundKeyNight = 0;
 	_settingsKey = _recentHashtagsAndBotsKey = _exportSettingsKey = 0;
 	_searchSuggestionsKey = 0;
+	_localFollowsKey = 0; // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	_roundPlaceholderKey = 0;
 	_inlineBotsDownloadsKey = 0;
 	_mediaLastPlaybackPositionsKey = 0;
@@ -3248,6 +3262,63 @@ void Account::readSearchSuggestions() {
 		_owner->session().recentPeers().applyLocal(recent);
 	} else {
 		DEBUG_LOG(("Suggestions: Could not read content."));
+	}
+}
+
+// Lelegam: the followed-channels list is persisted as a PLAIN file in the account
+// folder rather than through the encrypted FileWriteDescriptor/ReadEncryptedFile
+// blob machinery, which proved unreliable for this blob (the file was written but
+// ReadFile rejected its content on the next launch, so follows vanished). The data
+// is only public-channel ids + access_hashes — already local, low sensitivity —
+// so a plain, fully-deterministic read/write is the robust choice.
+QString Account::localFollowsPath() const {
+	return _basePath + u"lelegamfollows"_q;
+}
+
+void Account::writeLocalFollows() {
+	Expects(_owner->sessionExists());
+
+	const auto follows = _owner->session().localFollows().serialize();
+	const auto path = localFollowsPath();
+	if (follows.isEmpty()) {
+		QFile::remove(path);
+		LOG(("LocalFollow: writeLocalFollows cleared (empty)"));
+		return;
+	}
+	QFile f(path);
+	if (f.open(QIODevice::WriteOnly)) {
+		f.write(follows);
+		f.close();
+		LOG(("LocalFollow: writeLocalFollows wrote %1 bytes to plain file"
+			).arg(follows.size()));
+	} else {
+		LOG(("LocalFollow: writeLocalFollows FAILED to open %1").arg(path));
+	}
+}
+
+void Account::readLocalFollows() {
+	if (_localFollowsRead) {
+		return;
+	}
+	_localFollowsRead = true;
+
+	// Purge any legacy encrypted-blob key written by older builds.
+	if (_localFollowsKey) {
+		ClearKey(_localFollowsKey, _basePath);
+		_localFollowsKey = 0;
+		writeMapDelayed();
+	}
+
+	QFile f(localFollowsPath());
+	if (!f.open(QIODevice::ReadOnly)) {
+		LOG(("LocalFollow: readLocalFollows no file"));
+		return;
+	}
+	const auto blob = f.readAll();
+	f.close();
+	LOG(("LocalFollow: readLocalFollows read %1 bytes").arg(blob.size()));
+	if (!blob.isEmpty()) {
+		_owner->session().localFollows().applyLocal(blob);
 	}
 }
 

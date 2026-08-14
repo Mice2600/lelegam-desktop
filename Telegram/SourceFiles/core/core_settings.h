@@ -484,6 +484,36 @@ public:
 	void setSuggestAnimatedEmoji(bool value) {
 		_suggestAnimatedEmoji = value;
 	}
+	[[nodiscard]] bool ghostMode() const {
+		return _ghostMode;
+	}
+	void setGhostMode(bool value) {
+		_ghostMode = value;
+	}
+	// Lelegam: the theme Ghost Mode displaced, so it can be put back when Ghost
+	// Mode is switched off. Empty path means the built-in default theme.
+	[[nodiscard]] QString ghostPrevTheme() const {
+		return _ghostPrevTheme;
+	}
+	[[nodiscard]] bool ghostPrevNightMode() const {
+		return _ghostPrevNightMode;
+	}
+	void setGhostPrevTheme(const QString &path, bool nightMode) {
+		_ghostPrevTheme = path;
+		_ghostPrevNightMode = nightMode;
+	}
+	[[nodiscard]] bool keepDeletedMessages() const {
+		return _keepDeletedMessages;
+	}
+	void setKeepDeletedMessages(bool value) {
+		_keepDeletedMessages = value;
+	}
+	[[nodiscard]] bool keepEditHistory() const {
+		return _keepEditHistory;
+	}
+	void setKeepEditHistory(bool value) {
+		_keepEditHistory = value;
+	}
 	void setCornerReaction(bool value) {
 		_cornerReaction = value;
 	}
@@ -1034,6 +1064,11 @@ private:
 	bool _suggestEmoji = true;
 	bool _suggestStickersByEmoji = true;
 	bool _suggestAnimatedEmoji = true;
+	bool _ghostMode = true; // Lelegam: suppress read receipts / online / typing.
+	QString _ghostPrevTheme; // Lelegam: theme to restore when Ghost Mode ends.
+	bool _ghostPrevNightMode = false; // Lelegam: its night-mode flag.
+	bool _keepDeletedMessages = true; // Lelegam: keep deleted messages, marked.
+	bool _keepEditHistory = true; // Lelegam: keep previous versions of edits.
 	rpl::variable<bool> _cornerReaction = true;
 	rpl::variable<bool> _spellcheckerEnabled = true;
 	PlaybackSpeed _videoPlaybackSpeed;

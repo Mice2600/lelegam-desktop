@@ -48,6 +48,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_cloud_manager.h"
 #include "lang/lang_hardcoded.h"
 #include "lang/lang_instance.h"
+#include "lelegam/reader/reader_mode.h"
 #include "inline_bots/bot_attach_web_view.h"
 #include "mainwidget.h"
 #include "tray.h"
@@ -481,7 +482,13 @@ void Application::startDomain() {
 	if (state != Storage::StartResult::Success) {
 		lockByPasscode();
 		DEBUG_LOG(("Application Info: passcode needed..."));
+		return;
 	}
+	// Reader mode has no intro and no login: the archive is the account.
+	Lelegam::Reader::StartSession(_domain.get());
+	Lelegam::Reader::RunExportSelfTest();
+	Lelegam::Reader::RunMakeReader();
+	Lelegam::Reader::RunSaveTest();
 }
 
 void Application::startSettingsAndBackground() {
@@ -548,6 +555,11 @@ void Application::startMediaView() {
 }
 
 void Application::startTray() {
+	// Lelegam: a reader has no tray icon — it is a plain window, not a
+	// background app.
+	if (Lelegam::Reader::Active()) {
+		return;
+	}
 #ifdef Q_OS_MAC
 	// On macOS we create some windows async, otherwise they're
 	// added to the Dock Menu as a visible window and are removed

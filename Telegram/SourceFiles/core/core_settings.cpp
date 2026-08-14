@@ -245,7 +245,12 @@ QByteArray Settings::serialize() const {
 		+ sizeof(qint32) * 8
 		+ sizeof(ushort)
 		+ sizeof(qint32) // _notificationsDisplayChecksum
-		+ Serialize::bytearraySize(callPanelPosition);
+		+ Serialize::bytearraySize(callPanelPosition)
+		+ sizeof(qint32) // _ghostMode (Lelegam)
+		+ sizeof(qint32) // _keepDeletedMessages (Lelegam)
+		+ sizeof(qint32) // _keepEditHistory (Lelegam)
+		+ Serialize::stringSize(_ghostPrevTheme) // Lelegam
+		+ sizeof(qint32); // _ghostPrevNightMode (Lelegam)
 
 	auto result = QByteArray();
 	result.reserve(size);
@@ -410,7 +415,12 @@ QByteArray Settings::serialize() const {
 			<< qint32(_quickDialogAction)
 			<< _notificationsVolume
 			<< _notificationsDisplayChecksum
-			<< callPanelPosition;
+			<< callPanelPosition
+			<< qint32(_ghostMode ? 1 : 0) // Lelegam
+			<< qint32(_keepDeletedMessages ? 1 : 0) // Lelegam
+			<< qint32(_keepEditHistory ? 1 : 0) // Lelegam
+			<< _ghostPrevTheme // Lelegam
+			<< qint32(_ghostPrevNightMode ? 1 : 0); // Lelegam
 	}
 
 	Ensures(result.size() == size);
@@ -543,6 +553,11 @@ void Settings::addFromSerialized(const QByteArray &serialized) {
 	quint32 chatFiltersHorizontal = _chatFiltersHorizontal.current() ? 1 : 0;
 	quint32 quickDialogAction = quint32(_quickDialogAction);
 	ushort notificationsVolume = _notificationsVolume;
+	qint32 ghostMode = _ghostMode ? 1 : 0; // Lelegam
+	qint32 keepDeletedMessages = _keepDeletedMessages ? 1 : 0; // Lelegam
+	qint32 keepEditHistory = _keepEditHistory ? 1 : 0; // Lelegam
+	QString ghostPrevTheme = _ghostPrevTheme; // Lelegam
+	qint32 ghostPrevNightMode = _ghostPrevNightMode ? 1 : 0; // Lelegam
 
 	stream >> themesAccentColors;
 	if (!stream.atEnd()) {
@@ -883,6 +898,21 @@ void Settings::addFromSerialized(const QByteArray &serialized) {
 	if (!stream.atEnd()) {
 		stream >> callPanelPosition;
 	}
+	if (!stream.atEnd()) {
+		stream >> ghostMode; // Lelegam
+	}
+	if (!stream.atEnd()) {
+		stream >> keepDeletedMessages; // Lelegam
+	}
+	if (!stream.atEnd()) {
+		stream >> keepEditHistory; // Lelegam
+	}
+	if (!stream.atEnd()) {
+		stream >> ghostPrevTheme; // Lelegam
+	}
+	if (!stream.atEnd()) {
+		stream >> ghostPrevNightMode; // Lelegam
+	}
 	if (stream.status() != QDataStream::Ok) {
 		LOG(("App Error: "
 			"Bad data for Core::Settings::constructFromSerialized()"));
@@ -923,6 +953,11 @@ void Settings::addFromSerialized(const QByteArray &serialized) {
 	case ScreenCorner::BottomLeft: _notificationsCorner = uncheckedNotificationsCorner; break;
 	}
 	_notificationsDisplayChecksum = notificationsDisplayChecksum;
+	_ghostMode = (ghostMode == 1); // Lelegam
+	_keepDeletedMessages = (keepDeletedMessages == 1); // Lelegam
+	_keepEditHistory = (keepEditHistory == 1); // Lelegam
+	_ghostPrevTheme = ghostPrevTheme; // Lelegam
+	_ghostPrevNightMode = (ghostPrevNightMode == 1); // Lelegam
 	_includeMutedCounter = (includeMutedCounter == 1);
 	_includeMutedCounterFolders = (includeMutedCounterFolders == 1);
 	_countUnreadMessages = (countUnreadMessages == 1);

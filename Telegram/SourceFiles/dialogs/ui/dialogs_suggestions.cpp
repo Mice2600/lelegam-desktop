@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_suggestions.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "api/api_chat_participants.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
@@ -2352,7 +2354,12 @@ void Suggestions::updateControlsGeometry() {
 	const auto w = std::max(width(), st::columnMinimalWidthLeft);
 	_tabs->fitWidthToSections();
 
-	const auto tabs = _tabs->height();
+	// Lelegam: a reader searches only its own archived chats, so the global
+	// search tabs (Channels, Apps, Posts, Photos, …) are hidden and the recent
+	// chats fill the whole height.
+	const auto readerActive = Lelegam::Reader::Active();
+	const auto tabs = readerActive ? 0 : _tabs->height();
+	_tabsScroll->setVisible(!readerActive);
 	_tabsScroll->setGeometry(0, 0, w, tabs);
 
 	const auto content = QRect(0, tabs, w, height() - tabs);

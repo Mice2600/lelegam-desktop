@@ -58,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_streamed_drafts.h"
 #include "history/history_unread_things.h"
 #include "core/application.h"
+#include "core/core_settings.h"
 #include "storage/storage_account.h"
 #include "storage/storage_facade.h"
 #include "storage/storage_user_photos.h"
@@ -393,6 +394,10 @@ void Updates::stateDone(const MTPupdates_State &state) {
 
 	session().api().requestDialogs();
 	updateOnline();
+
+	// Lelegam (LELEGAM_LOCAL_FOLLOW): now that we are synced, re-hydrate the
+	// locally-followed channels into the chat list and start background polling.
+	session().api().startLocalFollows();
 }
 
 void Updates::differenceDone(const MTPupdates_Difference &result) {
@@ -906,6 +911,12 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 
 	const auto &config = _session->serverConfig();
 	bool isOnline = Core::App().hasActiveWindow(&session());
+	if (Core::App().settings().ghostMode()) {
+		// Lelegam ghost mode: never report ourselves as online. This sends a
+		// single account.updateStatus(offline=true) and then stays quiet, so
+		// others see us offline / last-seen frozen while we read.
+		isOnline = false;
+	}
 	int updateIn = config.onlineUpdatePeriod;
 	Assert(updateIn >= 0);
 	if (isOnline) {
@@ -2286,7 +2297,11 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 						&& !history->isForum())) {
 					history->owner().histories().requestDialogEntry(history);
 				}
-				if (!channel->amCreator()) {
+				if (!channel->amCreator()
+					&& !channel->locallyFollowed()) { // Lelegam: no self-lookup
+					// for local follows — channels.GetParticipant(self) is a
+					// channel-tied request and, on private channels, its
+					// CHANNEL_PRIVATE reply would markForbidden() and flip us out.
 					session().api().chatParticipants().requestSelf(channel);
 				}
 			}

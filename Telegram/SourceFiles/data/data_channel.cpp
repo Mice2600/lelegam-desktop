@@ -274,6 +274,22 @@ void ChannelData::removeFlags(ChannelDataFlags which) {
 	setFlags(flags() & ~which);
 }
 
+void ChannelData::setLocallyFollowed(bool followed) {
+	if (locallyFollowed() == followed) {
+		return;
+	}
+	if (followed) {
+		addFlags(Flag::LocalFollow);
+	} else {
+		removeFlags(Flag::LocalFollow);
+	}
+	// setFlags() only emits the amIn transition side effects for the
+	// Left/Forbidden bits, so fire ChannelAmIn ourselves. This drives the chat
+	// list add/remove (Session::setupChannelLeavingViewer) and every
+	// AmInChannelValue()-based button, exactly like a real join/leave would.
+	session().changes().peerUpdated(this, UpdateFlag::ChannelAmIn);
+}
+
 void ChannelData::setInviteLink(const QString &newInviteLink) {
 	_inviteLink = newInviteLink;
 }

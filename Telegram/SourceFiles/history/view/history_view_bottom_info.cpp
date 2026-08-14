@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_bottom_info.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "ui/chat/message_bubble.h"
 #include "ui/chat/chat_style.h"
 #include "ui/effects/reaction_fly_animation.h"
@@ -260,7 +262,9 @@ void BottomInfo::paint(
 
 	auto right = position.x() + width();
 	const auto firstLineBottom = position.y() + st::msgDateFont->height;
-	if (_data.flags & Data::Flag::OutLayout) {
+	// Lelegam: an archive has no live delivery state, so no sent/read ticks.
+	if ((_data.flags & Data::Flag::OutLayout)
+		&& !Lelegam::Reader::Active()) {
 		const auto &icon = (_data.flags & Data::Flag::Sending)
 			? (inverted
 				? st->historySendingInvertedIcon()
@@ -281,12 +285,25 @@ void BottomInfo::paint(
 
 	const auto authorEditedWidth = _authorEditedDate.maxWidth();
 	right -= authorEditedWidth;
+	// Lelegam: draw the date (with the "deleted " prefix) in red for kept
+	// deleted-for-everyone messages, so they're clearly distinguishable.
+	const auto deletedMark = (_data.flags & Data::Flag::Deleted);
+	const auto historyMark = (_data.editHistoryCount > 0);
+	const auto savedPen = p.pen();
+	if (deletedMark) {
+		p.setPen(QColor(224, 74, 74));
+	} else if (historyMark) {
+		p.setPen(QColor(90, 165, 245));
+	}
 	_authorEditedDate.drawLeft(
 		p,
 		right,
 		position.y(),
 		authorEditedWidth,
 		outerWidth);
+	if (deletedMark || historyMark) {
+		p.setPen(savedPen);
+	}
 
 	if (_data.flags & Data::Flag::Pinned) {
 		const auto &icon = inverted
@@ -446,13 +463,22 @@ void BottomInfo::layout() {
 }
 
 void BottomInfo::layoutDateText() {
-	const auto edited = (_data.flags & Data::Flag::Edited)
+	const auto deletedMark = (_data.flags & Data::Flag::Deleted)
+		? QString::fromUtf8("deleted ") // Lelegam
+		: QString();
+	// Lelegam: dot + previous-version count for messages with edit history.
+	const auto historyMark = (_data.editHistoryCount > 0)
+		? (QString::fromUtf8("\xE2\x97\x8F")
+			+ QString::number(_data.editHistoryCount) + ' ')
+		: QString();
+	const auto edited = deletedMark + historyMark
+		+ ((_data.flags & Data::Flag::Edited)
 		? (tr::lng_edited(tr::now) + ' ')
 		: (_data.flags & Data::Flag::EstimateDate)
 		? (tr::lng_approximate(tr::now) + ' ')
 		: _data.scheduleRepeatPeriod
 		? (SchedulePeriodText(_data.scheduleRepeatPeriod) + ' ')
-		: QString();
+		: QString());
 	const auto author = _data.author;
 	const auto prefix = !author.isEmpty() ? u", "_q : QString();
 	const auto date = edited + ((_data.flags & Data::Flag::ForwardedDate)
@@ -638,6 +664,11 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	if (message->displayedEditDate()) {
 		result.flags |= Flag::Edited;
 	}
+	if (item->isLocallyDeleted()) {
+		result.flags |= Flag::Deleted; // Lelegam
+	}
+	result.editHistoryCount = item->history()->owner().editHistoryCount(
+		item->fullId()); // Lelegam
 	if (const auto views = item->Get<HistoryMessageViews>()) {
 		if (views->views.count >= 0) {
 			result.views = views->views.count;

@@ -85,3 +85,8 @@ foldersPoo: icon {{ "folders/folders_poo", sideBarIconFg }};
 foldersPooActive: icon {{ "folders/folders_poo", sideBarIconFgActive }};
 
 filtersEdit: icon {{ "folders/folders_edit", sideBarIconFg }};
+
+// Lelegam: Ghost Mode button, pinned above "All Chats" in the folders side bar.
+// The "Active" variant is what shows while Ghost Mode is on.
+lelegamGhost: icon {{ "lelegam/lelegam_ghost", sideBarIconFg }};
+lelegamGhostActive: icon {{ "lelegam/lelegam_ghost", sideBarIconFgActive }};

@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/ui/dialogs_layout.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "base/unixtime.h"
 #include "core/ui_integration.h"
 #include "data/data_channel.h"
@@ -681,7 +683,9 @@ void PaintRow(
 			context.width);
 	}
 	const auto sendStateIcon = [&]() -> const style::icon* {
-		if (!thread) {
+		if (Lelegam::Reader::Active()) {
+			return nullptr; // Lelegam: no delivery ticks in an archive.
+		} else if (!thread) {
 			return nullptr;
 		} else if (const auto topic = thread->asTopic()
 			; !context.search && topic && topic->closed()) {

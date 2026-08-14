@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
 
+#include "lelegam_config.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "api/api_authorizations.h"
 #include "api/api_attached_stickers.h"
 #include "api/api_blocked_peers.h"
@@ -36,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_names.h"
 #include "api/api_websites.h"
 #include "data/business/data_shortcut_messages.h"
+#include "data/components/local_follows.h" // Lelegam: LELEGAM_LOCAL_FOLLOW.
 #include "data/components/scheduled_messages.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/data_changes.h"
@@ -56,6 +58,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_history_messages.h"
 #include "core/core_cloud_password.h"
 #include "core/application.h"
+#include "core/core_settings.h"
 #include "base/unixtime.h"
 #include "base/random.h"
 #include "base/call_delayed.h"
@@ -102,6 +105,13 @@ constexpr auto kNotifySettingSaveTimeout = crl::time(1000);
 constexpr auto kDialogsFirstLoad = 20;
 constexpr auto kDialogsPerPage = 500;
 constexpr auto kStatsSessionKillTimeout = 10 * crl::time(1000);
+
+// Lelegam (LELEGAM_LOCAL_FOLLOW): background poll cadence for followed channels.
+// Deliberately slower than the 1s active-chat short-poll to avoid FLOOD_WAIT
+// when many channels are followed; kLocalFollowFirstPollDelay just nudges the
+// existing getChannelDifference machinery to fire promptly on each tick.
+constexpr auto kLocalFollowPollInterval = 30 * crl::time(1000);
+constexpr auto kLocalFollowFirstPollDelay = crl::time(1);
 
 using PhotoFileLocationId = Data::PhotoFileLocationId;
 using DocumentFileLocationId = Data::DocumentFileLocationId;
@@ -164,6 +174,7 @@ ApiWrap::ApiWrap(not_null<Main::Session*> session)
 , _session(session)
 , _messageDataResolveDelayed([=] { resolveMessageDatas(); })
 , _webPagesTimer([=] { resolveWebPages(); })
+, _localFollowPollTimer([=] { pollLocalFollows(); }) // Lelegam.
 , _draftsSaveTimer([=] { saveDraftsToCloud(); })
 , _featuredSetsReadTimer([=] { readFeaturedSets(); })
 , _dialogsLoadState(std::make_unique<DialogsLoadState>())
@@ -375,10 +386,19 @@ void ApiWrap::savePinnedOrder(Data::Folder *folder) {
 	};
 	auto peers = QVector<MTPInputDialogPeer>();
 	peers.reserve(order.size());
-	ranges::transform(
-		order,
-		ranges::back_inserter(peers),
-		input);
+	for (const auto &key : order) {
+#if LELEGAM_LOCAL_FOLLOW
+		// Never send a locally-followed channel in the pinned order —
+		// reorderPinnedDialogs would reveal it to the server / other clients.
+		if (const auto history = key.history()) {
+			const auto channel = history->peer->asChannel();
+			if (channel && channel->locallyFollowed()) {
+				continue;
+			}
+		}
+#endif // LELEGAM_LOCAL_FOLLOW
+		peers.push_back(input(key));
+	}
 	request(MTPmessages_ReorderPinnedDialogs(
 		MTP_flags(MTPmessages_ReorderPinnedDialogs::Flag::f_force),
 		MTP_int(folder ? folder->id() : 0),
@@ -1344,6 +1364,11 @@ void ApiWrap::markContentsRead(
 			markedIds.push_back(MTP_int(item->id));
 		}
 	}
+	if (Core::App().settings().ghostMode()) {
+		// Lelegam ghost mode: media is marked read locally above, but we don't
+		// tell the server, so the sender never sees the "listened/watched" mark.
+		return;
+	}
 	if (!markedIds.isEmpty()) {
 		request(MTPmessages_ReadMessageContents(
 			MTP_vector<MTPint>(markedIds)
@@ -1352,6 +1377,13 @@ void ApiWrap::markContentsRead(
 		}).send();
 	}
 	for (const auto &channelIds : channelMarkedIds) {
+#if LELEGAM_LOCAL_FOLLOW
+		// Local follow: content is marked read locally above; never tell the
+		// server we consumed media in a channel we never joined.
+		if (channelIds.first->locallyFollowed()) {
+			continue;
+		}
+#endif // LELEGAM_LOCAL_FOLLOW
 		request(MTPchannels_ReadMessageContents(
 			channelIds.first->inputChannel(),
 			MTP_vector<MTPint>(channelIds.second)
@@ -1363,8 +1395,16 @@ void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
 	if (!item->markContentsRead(true) || !item->isRegular()) {
 		return;
 	}
+	if (Core::App().settings().ghostMode()) {
+		return; // Lelegam ghost mode: mark read locally, don't notify server.
+	}
 	const auto ids = MTP_vector<MTPint>(1, MTP_int(item->id));
 	if (const auto channel = item->history()->peer->asChannel()) {
+#if LELEGAM_LOCAL_FOLLOW
+		if (channel->locallyFollowed()) {
+			return; // Local follow: content read locally only, don't notify server.
+		}
+#endif // LELEGAM_LOCAL_FOLLOW
 		request(MTPchannels_ReadMessageContents(
 			channel->inputChannel(),
 			ids
@@ -1812,6 +1852,95 @@ void ApiWrap::leaveChannel(not_null<ChannelData*> channel) {
 
 		_channelAmInRequests.emplace(channel, requestId);
 	}
+}
+
+void ApiWrap::localFollowChannel(not_null<ChannelData*> channel) {
+#if LELEGAM_LOCAL_FOLLOW
+	LOG(("LocalFollow: follow requested for channel %1, alreadyFollowed=%2"
+		).arg(channel->id.value).arg(Logs::b(channel->locallyFollowed())));
+	if (channel->locallyFollowed()) {
+		return;
+	}
+	// Registry add sets the LocalFollow flag (amIn() -> true) and fires
+	// ChannelAmIn, so the dialog row, composer state and buttons refresh. No
+	// channels.joinChannel is ever sent, so the follow stays invisible to the
+	// account's other clients.
+	_session->localFollows().add(channel);
+	bootstrapLocalFollow(channel);
+	if (!_localFollowPollTimer.isActive()) {
+		_localFollowPollTimer.callEach(kLocalFollowPollInterval);
+	}
+#endif // LELEGAM_LOCAL_FOLLOW
+}
+
+void ApiWrap::unfollowChannelLocally(not_null<ChannelData*> channel) {
+#if LELEGAM_LOCAL_FOLLOW
+	LOG(("LocalFollow: unfollow requested for channel %1, locallyFollowed=%2"
+		).arg(channel->id.value).arg(Logs::b(channel->locallyFollowed())));
+	// Always run the removal (which clears the flag unconditionally) — do not
+	// early-return on locallyFollowed(), so a desynced state still gets cleaned.
+	_session->localFollows().remove(channel);
+#endif // LELEGAM_LOCAL_FOLLOW
+}
+
+void ApiWrap::startLocalFollows() {
+#if LELEGAM_LOCAL_FOLLOW
+	// list() lazily reads the persisted blob, which recreates each ChannelData
+	// (with access_hash) and re-asserts the LocalFollow flag.
+	const auto &list = _session->localFollows().list();
+	LOG(("LocalFollow: startLocalFollows, persisted follows=%1, started=%2"
+		).arg(list.size()).arg(Logs::b(_localFollowsStarted)));
+	if (list.empty()) {
+		return;
+	}
+	if (!_localFollowsStarted) {
+		_localFollowsStarted = true;
+		for (const auto channel : list) {
+			bootstrapLocalFollow(channel);
+		}
+	}
+	if (!_localFollowPollTimer.isActive()) {
+		_localFollowPollTimer.callEach(kLocalFollowPollInterval);
+	}
+#endif // LELEGAM_LOCAL_FOLLOW
+}
+
+void ApiWrap::bootstrapLocalFollow(not_null<ChannelData*> channel) {
+#if LELEGAM_LOCAL_FOLLOW
+	const auto history = _session->data().history(channel);
+	// A never-joined channel has no folder from the server; put it in the main
+	// list so folderKnown() is true and shouldBeInChatList() can materialize it.
+	history->clearFolder();
+	// messages.getPeerDialogs seeds the top message (dated chatListMessage),
+	// unread counts and the channel pts in one call — no membership required.
+	_session->data().histories().requestDialogEntry(history, [=] {
+		// Derive a dated chatListMessage so the row can materialize. Guarded on
+		// lastMessageKnown() so we never re-issue getPeerDialogs in a loop for a
+		// channel that returned no dialog.
+		if (history->lastMessageKnown()) {
+			history->requestChatListMessage();
+		}
+		history->updateChatListSortPosition();
+		if (channel->ptsInited()) {
+			channel->ptsSetWaitingForShortPoll(kLocalFollowFirstPollDelay);
+		}
+	});
+#endif // LELEGAM_LOCAL_FOLLOW
+}
+
+void ApiWrap::pollLocalFollows() {
+#if LELEGAM_LOCAL_FOLLOW
+	for (const auto channel : _session->localFollows().list()) {
+		if (channel->ptsInited()) {
+			// Re-arm the existing short-poll: getChannelDifference fetches this
+			// channel's new posts using only inputChannel (id + access_hash).
+			channel->ptsSetWaitingForShortPoll(kLocalFollowFirstPollDelay);
+		} else {
+			// pts not seeded yet (e.g. dialog entry still pending) — retry seed.
+			bootstrapLocalFollow(channel);
+		}
+	}
+#endif // LELEGAM_LOCAL_FOLLOW
 }
 
 void ApiWrap::requestNotifySettings(const MTPInputNotifyPeer &peer) {

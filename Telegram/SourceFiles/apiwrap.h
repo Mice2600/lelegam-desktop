@@ -268,6 +268,15 @@ public:
 	void joinChannel(not_null<ChannelData*> channel);
 	void leaveChannel(not_null<ChannelData*> channel);
 
+	// Lelegam (LELEGAM_LOCAL_FOLLOW): "secretly" follow a public channel/group.
+	// Marks it followed locally + persists it, makes it appear/behave as joined
+	// and start receiving new messages via background polling, WITHOUT ever
+	// sending channels.joinChannel — so other clients on the account never see it.
+	void localFollowChannel(not_null<ChannelData*> channel);
+	void unfollowChannelLocally(not_null<ChannelData*> channel);
+	// Re-hydrates persisted follows and starts the poll loop; safe to call twice.
+	void startLocalFollows();
+
 	void requestNotifySettings(const MTPInputNotifyPeer &peer);
 	void updateNotifySettingsDelayed(not_null<const Data::Thread*> thread);
 	void updateNotifySettingsDelayed(not_null<const PeerData*> peer);
@@ -625,6 +634,12 @@ private:
 
 	base::flat_map<not_null<WebPageData*>, mtpRequestId> _webPagesPending;
 	base::Timer _webPagesTimer;
+
+	// Lelegam (LELEGAM_LOCAL_FOLLOW): background delivery for followed channels.
+	void bootstrapLocalFollow(not_null<ChannelData*> channel);
+	void pollLocalFollows();
+	base::Timer _localFollowPollTimer;
+	bool _localFollowsStarted = false;
 
 	struct StickerSetRequest {
 		uint64 accessHash = 0;

@@ -19,6 +19,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_top_bar_suggestion.h"
 #include "dialogs/dialogs_quick_action.h"
 #include "dialogs/dialogs_key.h"
+#include "dialogs/dialogs_main_list.h" // Lelegam: scope reader search to a chat.
+#include "dialogs/dialogs_indexed_list.h"
+#include "dialogs/dialogs_row.h"
+#include "lelegam/reader/reader_mode.h"
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/view/history_view_chat_section.h"
@@ -1732,6 +1736,7 @@ void Widget::processSearchFocusChange() {
 void Widget::updateSuggestions(anim::type animated) {
 	const auto suggest = (_searchHasFocus || _searchSuggestionsLocked)
 		&& !_searchState.inChat
+		&& !Lelegam::Reader::Active() // Lelegam: no global-search suggestions.
 		&& (_inner->state() == WidgetState::Default);
 	if (anim::Disabled() || !session().data().chatsListLoaded()) {
 		animated = anim::type::instant;
@@ -3515,6 +3520,29 @@ void Widget::closeChildList(anim::type animated) {
 }
 
 bool Widget::applySearchState(SearchState state) {
+	// Lelegam: the read-only archive has no global search. Scope every actual
+	// search (non-empty query) to a chat (the open one, or the only chat in the
+	// archive) so the global-search UI and unscoped results can never appear.
+	// Only when there is a query: an empty-query state is just the field being
+	// focused/initialised and must not force the reader into search mode on boot.
+	if (Lelegam::Reader::Active()
+		&& !state.inChat
+		&& !state.query.isEmpty()) {
+		auto scope = controller()->activeChatCurrent();
+		if (!scope) {
+			for (const auto &row : session().data().chatsList()->indexed()->all()) {
+				scope = row->key();
+				break;
+			}
+		}
+		if (!scope) {
+			return false; // Nothing to search in: refuse a global search.
+		}
+		state.inChat = scope;
+		// Force the "This Chat" tab: "My Messages"/"Public Posts" are global and
+		// hidden in the reader, so the active tab must never be one of them.
+		state.tab = ChatSearchTab::ThisPeer;
+	}
 	if (_searchState == state) {
 		return true;
 	} else if (_childList) {

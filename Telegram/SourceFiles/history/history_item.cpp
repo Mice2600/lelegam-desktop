@@ -34,6 +34,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "media/audio/media_audio.h"
 #include "core/application.h"
+#include "core/core_settings.h" // Lelegam: keepEditHistory().
+#include "lelegam_config.h" // Lelegam: LELEGAM_IGNORE_RESTRICTIONS.
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "core/click_handler_types.h"
@@ -1711,6 +1713,17 @@ void HistoryItem::setStoryInProfile(bool inProfile) {
 	_history->owner().notifyItemDataChange(this);
 }
 
+void HistoryItem::markLocallyDeleted() {
+	// Lelegam: instead of destroying a deleted message, flag it so the view can
+	// render it faded with a "deleted" marker. Relayout + repaint to reflect it.
+	if (_flags & MessageFlag::LocallyDeleted) {
+		return;
+	}
+	_flags |= MessageFlag::LocallyDeleted;
+	_history->owner().requestItemResize(this);
+	_history->owner().requestItemRepaint(this);
+}
+
 void HistoryItem::returnSavedMedia() {
 	if (!isEditingMedia()) {
 		return;
@@ -1992,6 +2005,16 @@ void HistoryItem::clearMainView() {
 }
 
 void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
+	// Lelegam: snapshot the previous text + its date before this edit mutates
+	// the message, so we can keep an edit history. Recorded after setText below.
+	const auto lelegamKeepEdit = Core::App().settings().keepEditHistory()
+		&& !isService();
+	auto lelegamPrevText = lelegamKeepEdit
+		? originalText()
+		: TextWithEntities();
+	const auto lelegamEdited = Get<HistoryMessageEdited>();
+	const auto lelegamPrevDate = lelegamEdited ? lelegamEdited->date : date();
+
 	int keyboardTop = -1;
 	//if (!pendingResize()) {// #TODO edit bot message
 	//	if (auto keyboard = inlineReplyKeyboard()) {
@@ -2069,6 +2092,15 @@ void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
 	} else {
 		setText(std::move(updatedText));
 		addToSharedMediaIndex();
+		// Lelegam: record the previous text version if it actually changed.
+		if (lelegamKeepEdit
+			&& !lelegamPrevText.text.isEmpty()
+			&& lelegamPrevText.text != originalText().text) {
+			_history->owner().pushEditHistory(
+				this,
+				std::move(lelegamPrevText),
+				lelegamPrevDate);
+		}
 	}
 	if (!edition.useSameReplies) {
 		if (!edition.replies.isNull) {
@@ -2964,7 +2996,17 @@ void HistoryItem::translationDone(LanguageId to, TextWithEntities result) {
 bool HistoryItem::canReact() const {
 	if (!isRegular()) {
 		return false;
-	} else if (isService()) {
+	}
+#if LELEGAM_LOCAL_FOLLOW
+	// A local follow is strictly read-only: block reactions so we never send
+	// messages.SendReaction, which would expose our identity to the channel and
+	// create a server-side interaction on a peer we never joined.
+	if (const auto channel = history()->peer->asChannel()
+		; channel && channel->locallyFollowed()) {
+		return false;
+	}
+#endif // LELEGAM_LOCAL_FOLLOW
+	if (isService()) {
 		return (_flags & MessageFlag::ReactionsAllowed);
 	} else if (const auto media = this->media()) {
 		if (media->call()) {
@@ -3845,6 +3887,10 @@ EffectId HistoryItem::effectId() const {
 }
 
 QString HistoryItem::computeUnavailableReason() const {
+#if LELEGAM_IGNORE_RESTRICTIONS
+	// Lelegam: ignore client-side restriction reasons for messages.
+	return QString();
+#else
 	if (const auto restrictions = Get<HistoryMessageRestrictions>()) {
 		_flags |= MessageFlag::HasRestrictions;
 		_history->owner().registerRestricted(this, restrictions->reasons);
@@ -3853,9 +3899,14 @@ QString HistoryItem::computeUnavailableReason() const {
 			restrictions->reasons);
 	}
 	return QString();
+#endif // LELEGAM_IGNORE_RESTRICTIONS
 }
 
 bool HistoryItem::isMediaSensitive() const {
+#if LELEGAM_SHOW_SENSITIVE
+	// Lelegam: never treat media as sensitive; show 18+ media inline.
+	return false;
+#else
 	if (!(_flags & MessageFlag::SensitiveContent)
 		&& !_history->peer->hasSensitiveContent()) {
 		return false;
@@ -3864,6 +3915,7 @@ bool HistoryItem::isMediaSensitive() const {
 	_history->owner().registerRestricted(this, u"sensitive"_q);
 	return !Data::UnavailableReason::IgnoreSensitiveMark(
 		&_history->session());
+#endif // LELEGAM_SHOW_SENSITIVE
 }
 
 bool HistoryItem::hasPossibleRestrictions() const {

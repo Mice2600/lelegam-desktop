@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_instance.h"
 #include "core/sandbox.h"
 #include "core/application.h"
+#include "lelegam/reader/reader_mode.h" // Lelegam: reader save-on-close prompt.
 #include "export/export_manager.h"
 #include "inline_bots/bot_attach_web_view.h" // AttachWebView::cancel.
 #include "intro/intro_widget.h"
@@ -701,7 +702,41 @@ void MainWindow::closeEvent(QCloseEvent *e) {
 		e->accept();
 		Core::Quit();
 		return;
-	} else if (Core::App().closeNonLastAsync(&controller())) {
+	}
+	// Lelegam: a reader with unsaved deletions offers to bake them into a new
+	// portable archive before it quits. Save & close writes the new file; Close
+	// without saving just quits; Esc/closing the box aborts (stays open).
+	if (Lelegam::Reader::Active()
+		&& Lelegam::Reader::HasPendingChanges()
+		&& !_readerClosePromptShown) {
+		e->ignore();
+		_readerClosePromptShown = true;
+		controller().show(Ui::MakeConfirmBox({
+			.text = u"You deleted messages in this archive. Save them into a new archive file before closing?\n\nThe current file is not changed - a new (updated) file is written next to it."_q,
+			.confirmed = [=](Fn<void()> close) {
+				const auto path = Lelegam::Reader::DefaultSavePath();
+				const auto ok = !path.isEmpty()
+					&& Lelegam::Reader::SaveModifiedArchive(path);
+				if (ok) {
+					if (const auto c = controller().sessionController()) {
+						c->showToast(u"Saved a new archive:\n"_q + path);
+					}
+				}
+				close();
+				Core::Quit();
+			},
+			.cancelled = [=](Fn<void()> close) {
+				close();
+				Core::Quit();
+			},
+			.confirmText = u"Save & close"_q,
+			.cancelText = u"Close without saving"_q,
+			.title = u"Unsaved changes"_q,
+			.strictCancel = true,
+		}));
+		return;
+	}
+	if (Core::App().closeNonLastAsync(&controller())) {
 		e->accept();
 		return;
 	}

@@ -52,6 +52,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "settings/sections/settings_passkeys.h"
 #include "settings/sections/settings_premium.h"
 #include "settings/settings_privacy_controllers.h"
+#include "lelegam/lelegam_ghost_mode.h" // Lelegam: Ghost Mode toggle.
 #include "settings/sections/settings_websites.h"
 #include "storage/storage_domain.h"
 #include "ui/boxes/confirm_box.h"
@@ -1449,6 +1450,100 @@ void BuildPrivacySection(SectionBuilder &builder) {
 		.title = tr::lng_settings_privacy_title(),
 		.keywords = { u"privacy"_q, u"visibility"_q },
 	});
+
+	// Lelegam: client-side "ghost mode" privacy toggle rendered as a prominent
+	// toggle switch (same style as "Suggest frequent contacts"). When on, we
+	// suppress the MTProto calls that reveal our activity (read receipts, online
+	// status, typing) while still showing everything to us locally.
+	builder.addSubsectionTitle({
+		.id = u"privacy/ghost_title"_q,
+		.title = rpl::single(QString::fromUtf8("Ghost mode")),
+		.keywords = { u"ghost"_q, u"invisible"_q, u"stealth"_q },
+	});
+	const auto ghost = builder.addButton({
+		.id = u"privacy/ghost_mode"_q,
+		.title = rpl::single(
+			QString::fromUtf8("Ghost mode (read without \"seen\")")),
+		.st = &st::settingsButtonNoIcon,
+		// Live producer, not a snapshot: Ghost Mode can also be flipped from the
+		// folders side bar, and this switch has to follow.
+		.toggled = Lelegam::GhostModeValue(),
+		.keywords = {
+			u"ghost"_q,
+			u"read"_q,
+			u"seen"_q,
+			u"receipt"_q,
+			u"online"_q,
+			u"typing"_q,
+			u"invisible"_q,
+		},
+	});
+	if (ghost) {
+		ghost->toggledChanges(
+		) | rpl::filter([](bool checked) {
+			return (checked != Core::App().settings().ghostMode());
+		}) | rpl::on_next([=](bool checked) {
+			// Route through ToggleGhostMode so the theme swap, the side-bar
+			// button and this switch can never disagree about the state.
+			Lelegam::ToggleGhostMode(controller);
+		}, ghost->lifetime());
+	}
+	const auto keepDeleted = builder.addButton({
+		.id = u"privacy/keep_deleted"_q,
+		.title = rpl::single(
+			QString::fromUtf8("Show deleted messages")),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(Core::App().settings().keepDeletedMessages()),
+		.keywords = {
+			u"deleted"_q,
+			u"delete"_q,
+			u"anti"_q,
+			u"keep"_q,
+			u"messages"_q,
+		},
+	});
+	if (keepDeleted) {
+		keepDeleted->toggledChanges(
+		) | rpl::filter([](bool checked) {
+			return (checked != Core::App().settings().keepDeletedMessages());
+		}) | rpl::on_next([=](bool checked) {
+			Core::App().settings().setKeepDeletedMessages(checked);
+			Core::App().saveSettingsDelayed();
+		}, keepDeleted->lifetime());
+	}
+	const auto keepEdits = builder.addButton({
+		.id = u"privacy/keep_edit_history"_q,
+		.title = rpl::single(
+			QString::fromUtf8("Show edit history")),
+		.st = &st::settingsButtonNoIcon,
+		.toggled = rpl::single(Core::App().settings().keepEditHistory()),
+		.keywords = {
+			u"edit"_q,
+			u"history"_q,
+			u"previous"_q,
+			u"version"_q,
+			u"changed"_q,
+		},
+	});
+	if (keepEdits) {
+		keepEdits->toggledChanges(
+		) | rpl::filter([](bool checked) {
+			return (checked != Core::App().settings().keepEditHistory());
+		}) | rpl::on_next([=](bool checked) {
+			Core::App().settings().setKeepEditHistory(checked);
+			Core::App().saveSettingsDelayed();
+		}, keepEdits->lifetime());
+	}
+	builder.addSkip();
+	builder.addDividerText(rpl::single(QString::fromUtf8(
+		"Ghost mode: others won't see \"seen\" on your reads, won't see you "
+		"online or your updated last seen, and won't see you typing.\n"
+		"Show deleted messages: when someone deletes a message for everyone, "
+		"it stays in your chat - faded and marked \"deleted\" - instead of "
+		"disappearing.\n"
+		"Show edit history: keeps previous versions of edited messages. Edited "
+		"messages get a dot with a count; right-click one and open \"Edit "
+		"history\" to read the previous versions.")));
 
 	using Key = Privacy::Key;
 

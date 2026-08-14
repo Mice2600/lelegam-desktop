@@ -159,6 +159,11 @@ public:
 	void writeSearchSuggestions();
 	void readSearchSuggestions();
 
+	// Lelegam: persisted set of locally-followed channels (LELEGAM_LOCAL_FOLLOW).
+	void writeLocalFollows();
+	void readLocalFollows();
+	[[nodiscard]] QString localFollowsPath() const;
+
 	void writeSelf();
 
 	// Read self is special, it can't get session from account, because
@@ -356,6 +361,7 @@ private:
 	FileKey _featuredCustomEmojiKey = 0;
 	FileKey _archivedCustomEmojiKey = 0;
 	FileKey _searchSuggestionsKey = 0;
+	FileKey _localFollowsKey = 0; // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	FileKey _roundPlaceholderKey = 0;
 	FileKey _inlineBotsDownloadsKey = 0;
 	FileKey _mediaLastPlaybackPositionsKey = 0;
@@ -371,6 +377,7 @@ private:
 	bool _readingUserSettings = false;
 	bool _recentHashtagsAndBotsWereRead = false;
 	bool _searchSuggestionsRead = false;
+	bool _localFollowsRead = false; // Lelegam: LELEGAM_LOCAL_FOLLOW.
 	bool _inlineBotsDownloadsRead = false;
 	bool _mediaLastPlaybackPositionsRead = false;
 

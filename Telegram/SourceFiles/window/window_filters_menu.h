@@ -52,6 +52,7 @@ private:
 		Ui::FilterIcon icon,
 		bool toBeginning = false);
 	void setupMainMenuIcon();
+	void setupGhostButton(); // Lelegam
 	void showMenu(QPoint position, FilterId id);
 	void scrollToButton(not_null<Ui::RpWidget*> widget);
 	void openFiltersSettings();
@@ -60,6 +61,9 @@ private:
 	const not_null<Ui::RpWidget*> _parent;
 	Ui::RpWidget _outer;
 	Ui::SideBarButton _menu;
+	// Lelegam: Ghost Mode switch, pinned between the main-menu button and the
+	// scrolling folder list so it always sits directly above "All Chats".
+	Ui::SideBarButton _ghost;
 	Ui::ScrollArea _scroll;
 	not_null<Ui::VerticalLayout*> _container;
 	Ui::VerticalLayout *_list = nullptr;

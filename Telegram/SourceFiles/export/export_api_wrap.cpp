@@ -375,14 +375,16 @@ ApiWrap::FileProcess::FileProcess(const QString &path, Output::Stats *stats)
 
 template <typename Request>
 auto ApiWrap::mainRequest(Request &&request) {
-	Expects(_takeoutId.has_value());
-
-	auto original = std::move(_mtp.request(MTPInvokeWithTakeout<Request>(
-		MTP_long(*_takeoutId),
+	// Lelegam: exports run WITHOUT a takeout session, so they are never gated
+	// by the server's 24-hour takeout delay. Reading our own history through
+	// plain requests works fine; a takeout session only adds read-receipt
+	// suppression (already handled by Ghost Mode) and gentler rate limits.
+	// See startMainSession, which no longer calls account.initTakeoutSession.
+	auto original = std::move(_mtp.request(
 		std::forward<Request>(request)
-	)).toDC(MTP::ShiftDcId(0, MTP::kExportDcShift)));
+	).toDC(MTP::ShiftDcId(0, MTP::kExportDcShift)));
 
-	return RequestBuilder<MTPInvokeWithTakeout<Request>>(
+	return RequestBuilder<std::decay_t<Request>>(
 		std::move(original),
 		[=](const MTP::Error &result) { error(result); });
 }
@@ -391,27 +393,23 @@ template <typename Request>
 auto ApiWrap::splitRequest(int index, Request &&request) {
 	Expects(index < _splits.size());
 
-	//if (index == _splits.size() - 1) {
-	//	return mainRequest(std::forward<Request>(request));
-	//}
-	return mainRequest(MTPInvokeWithMessagesRange<Request>(
-		_splits[index],
-		std::forward<Request>(request)));
+	// Lelegam: invokeWithMessagesRange belongs to the takeout mechanism, and we
+	// run without takeout (see startMainSession). There is a single full-history
+	// range, so the wrapper is unnecessary — send the request directly.
+	return mainRequest(std::forward<Request>(request));
 }
 
 auto ApiWrap::fileRequest(const Data::FileLocation &location, int64 offset) {
 	Expects(location.dcId != 0
 		|| location.data.type() == mtpc_inputTakeoutFileLocation);
-	Expects(_takeoutId.has_value());
 	Expects(_fileProcess->requestId == 0);
 
-	return std::move(_mtp.request(MTPInvokeWithTakeout<MTPupload_GetFile>(
-		MTP_long(*_takeoutId),
-		MTPupload_GetFile(
-			MTP_flags(0),
-			location.data,
-			MTP_long(offset),
-			MTP_int(kFileChunkSize))
+	// Lelegam: download the file part directly, without the takeout wrapper.
+	return std::move(_mtp.request(MTPupload_GetFile(
+		MTP_flags(0),
+		location.data,
+		MTP_long(offset),
+		MTP_int(kFileChunkSize)
 	)).fail([=](const MTP::Error &result) {
 		_fileProcess->requestId = 0;
 		if (result.type() == u"TAKEOUT_FILE_EMPTY"_q
@@ -585,20 +583,18 @@ void ApiWrap::requestProfileMusicCount() {
 void ApiWrap::requestSplitRanges() {
 	Expects(_startProcess != nullptr);
 
-	mainRequest(MTPmessages_GetSplitRanges(
-	)).done([=](const MTPVector<MTPMessageRange> &result) {
-		_splits = result.v;
-		if (_splits.empty()) {
-			_splits.push_back(MTP_messageRange(
-				MTP_int(1),
-				MTP_int(std::numeric_limits<int>::max())));
-		}
-		_startProcess->splitIndex = useOnlyLastSplit()
-			? (_splits.size() - 1)
-			: 0;
+	// Lelegam: messages.getSplitRanges is part of the takeout mechanism, and we
+	// run without takeout (see startMainSession). Treat the whole history as one
+	// range — exactly the fallback the upstream code uses for an empty result.
+	_splits.clear();
+	_splits.push_back(MTP_messageRange(
+		MTP_int(1),
+		MTP_int(std::numeric_limits<int>::max())));
+	_startProcess->splitIndex = useOnlyLastSplit()
+		? (_splits.size() - 1)
+		: 0;
 
-		sendNextStartRequest();
-	}).send();
+	sendNextStartRequest();
 }
 
 void ApiWrap::requestDialogsCount() {
@@ -715,32 +711,11 @@ void ApiWrap::requestDialogsList(
 }
 
 void ApiWrap::startMainSession(FnMut<void()> done) {
-	using Type = Settings::Type;
-	const auto sizeLimit = _settings->media.sizeLimit;
-	const auto hasFiles = ((_settings->media.types != 0) && (sizeLimit > 0))
-		|| (_settings->types & Type::Userpics)
-		|| (_settings->types & Type::Stories);
-
-	using Flag = MTPaccount_InitTakeoutSession::Flag;
-	const auto flags = Flag(0)
-		| (_settings->types & Type::Contacts ? Flag::f_contacts : Flag(0))
-		| (hasFiles ? Flag::f_files : Flag(0))
-		| ((hasFiles && sizeLimit < kFileMaxSize)
-			? Flag::f_file_max_size
-			: Flag(0))
-		| (_settings->types & (Type::PersonalChats | Type::BotChats)
-			? Flag::f_message_users
-			: Flag(0))
-		| (_settings->types & Type::PrivateGroups
-			? (Flag::f_message_chats | Flag::f_message_megagroups)
-			: Flag(0))
-		| (_settings->types & Type::PublicGroups
-			? Flag::f_message_megagroups
-			: Flag(0))
-		| (_settings->types & (Type::PrivateChannels | Type::PublicChannels)
-			? Flag::f_message_channels
-			: Flag(0));
-
+	// Lelegam: no takeout session. account.initTakeoutSession is the request the
+	// server holds for 24 hours, so we skip it entirely and read history through
+	// plain requests (see mainRequest). We still resolve selfId, which the rest
+	// of the export depends on. A takeout session would only add read-receipt
+	// suppression (Ghost Mode already does that) and gentler rate limits.
 	_mtp.request(MTPusers_GetUsers(
 		MTP_vector<MTPInputUser>(1, MTP_inputUserSelf())
 	)).done([=, done = std::move(done)](
@@ -757,18 +732,7 @@ void ApiWrap::startMainSession(FnMut<void()> done) {
 			error("Could not retrieve selfId.");
 			return;
 		}
-		_mtp.request(MTPaccount_InitTakeoutSession(
-			MTP_flags(flags),
-			MTP_long(sizeLimit)
-		)).done([=, done = std::move(done)](
-				const MTPaccount_Takeout &result) mutable {
-			_takeoutId = result.match([](const MTPDaccount_takeout &data) {
-				return data.vid().v;
-			});
-			done();
-		}).fail([=](const MTP::Error &result) {
-			error(result);
-		}).toDC(MTP::ShiftDcId(0, MTP::kExportDcShift)).send();
+		done();
 	}).fail([=](const MTP::Error &result) {
 		error(result);
 	}).send();
@@ -1536,11 +1500,12 @@ void ApiWrap::messagesCountLoaded(int localSplitIndex, int count) {
 }
 
 void ApiWrap::finishExport(FnMut<void()> done) {
-	const auto guard = gsl::finally([&] { _takeoutId = std::nullopt; });
-
-	mainRequest(MTPaccount_FinishTakeoutSession(
-		MTP_flags(MTPaccount_FinishTakeoutSession::Flag::f_success)
-	)).done(std::move(done)).send();
+	// Lelegam: there is no takeout session to finish (see startMainSession), so
+	// just report completion.
+	_takeoutId = std::nullopt;
+	if (done) {
+		done();
+	}
 }
 
 void ApiWrap::skipFile(uint64 randomId) {

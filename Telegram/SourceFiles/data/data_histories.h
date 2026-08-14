@@ -100,7 +100,11 @@ public:
 		TimeId maxDate,
 		bool revoke);
 
-	void deleteMessages(const MessageIdsList &ids, bool revoke);
+	// Lelegam: keepLocal keeps a local copy marked deleted (red) after delete.
+	void deleteMessages(
+		const MessageIdsList &ids,
+		bool revoke,
+		bool keepLocal = false);
 
 	int sendRequest(
 		not_null<History*> history,

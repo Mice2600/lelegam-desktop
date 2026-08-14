@@ -247,6 +247,12 @@ bool CanSendAnyOf(
 		if (channel->monoforumDisabled()) {
 			return false;
 		}
+		// Lelegam (LELEGAM_LOCAL_FOLLOW): a locally-followed channel/group is not
+		// a real member, so keep it strictly read-only — sending anything would
+		// be rejected by the server and, for groups, could reveal the follow.
+		if (channel->locallyFollowed()) {
+			return false;
+		}
 		using Flag = ChannelDataFlag;
 		const auto allowed = channel->amIn()
 			|| ((channel->flags() & Flag::HasLink)

@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/sandbox.h"
 #include "base/concurrent_timer.h"
 #include "base/options.h"
+#include "lelegam/reader/reader_mode.h"
 
 #include <QtCore/QLoggingCategory>
 #include <QtCore/QStandardPaths>
@@ -500,6 +501,10 @@ void Launcher::prepareSettings() {
 		LOG(("WARNING: Could not compute executable path, some features will be disabled."));
 	}
 
+	// Before anything touches disk: an archive binary must never be allowed
+	// near the user's real tdata.
+	Lelegam::Reader::Detect(path, _arguments);
+
 	processArguments();
 }
 
@@ -606,6 +611,9 @@ void Launcher::processArguments() {
 	gStartInTray = parseResult.contains("-startintray");
 	gQuit = parseResult.contains("-quit");
 	_customWorkingDir = parseResult.value("-workdir", {}).join(QString());
+	if (_customWorkingDir.isEmpty() && Lelegam::Reader::Active()) {
+		_customWorkingDir = Lelegam::Reader::WorkingDir();
+	}
 	if (!_customWorkingDir.isEmpty()) {
 		_customWorkingDir = QDir(_customWorkingDir).absolutePath() + '/';
 	}

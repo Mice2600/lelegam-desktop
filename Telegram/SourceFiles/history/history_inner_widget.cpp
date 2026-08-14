@@ -66,6 +66,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/message_field.h"
 #include "chat_helpers/emoji_interactions.h"
 #include "history/history_widget.h"
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only archive gating.
 #include "history/view/history_view_translate_tracker.h"
 #include "base/platform/base_platform_info.h"
 #include "base/qt/qt_common_adapters.h"
@@ -92,6 +93,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_saved_music.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
+#include "ui/boxes/confirm_box.h" // Lelegam: edit-history viewer box.
 #include "data/data_document.h"
 #include "data/data_channel.h"
 #include "data/data_forum_topic.h"
@@ -598,7 +600,8 @@ void HistoryInner::setupSwipeReplyAndBack() {
 			}
 		}
 		auto result = Ui::Controls::SwipeHandlerFinishData();
-		if (inSelectionMode().inSelectionMode
+		if (Lelegam::Reader::Active() // Lelegam: no swipe-to-reply in a read-only archive.
+			|| inSelectionMode().inSelectionMode
 			|| (peer->isChannel() && !peer->isMegagroup())) {
 			return result;
 		}
@@ -1970,7 +1973,7 @@ std::unique_ptr<QMimeData> HistoryInner::prepareDrag() {
 		}
 		if (uponSelected && !_controller->adaptive().isOneColumn()) {
 			auto selectedState = getSelectionState();
-			if (selectedState.count > 0 && selectedState.count == selectedState.canForwardCount) {
+			if (!Lelegam::Reader::Active() && selectedState.count > 0 && selectedState.count == selectedState.canForwardCount) {
 				session().data().setMimeForwardIds(getSelectedItems());
 				mimeData->setData(u"application/x-td-forward"_q, "1");
 			}
@@ -2235,7 +2238,8 @@ void HistoryInner::mouseDoubleClickEvent(QMouseEvent *e) {
 			_trippleClickTimer.callOnce(QApplication::doubleClickInterval());
 		}
 	}
-	if (!ClickHandler::getActive()
+	if (!Lelegam::Reader::Active() // Lelegam: no double-click reply/react in a read-only archive.
+		&& !ClickHandler::getActive()
 		&& !ClickHandler::getPressed()
 		&& (_mouseCursorState == CursorState::None
 			|| _mouseCursorState == CursorState::Date)
@@ -2498,6 +2502,40 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					_widget->editMessage(item, selection);
 				}
 			}, &st::menuIconEdit);
+		}
+		{
+			// Lelegam: "Show previous versions" of an edited message. Always
+			// shown on regular messages; the box reports if none were kept.
+			const auto historyOwner = &item->history()->owner();
+			const auto count = historyOwner->editHistoryCount(itemId);
+			_menu->addAction(
+				QString::fromUtf8("Show previous versions (%1)").arg(count),
+				[=] {
+					const auto owner = &controller->session().data();
+					const auto versions = owner->editHistory(itemId);
+					const auto current = owner->message(itemId);
+					auto blocks = QStringList();
+					if (current) {
+						blocks.push_back(
+							QString::fromUtf8("\xE2\x96\xB6 current:\n")
+							+ current->originalText().text);
+					}
+					for (auto i = versions.size(); i > 0; --i) {
+						const auto &version = versions[i - 1];
+						const auto when = base::unixtime::parse(version.date)
+							.toString("MMM d, hh:mm");
+						blocks.push_back(
+							QString::fromUtf8("\xE2\x97\x8F ") + when
+							+ QString::fromUtf8(":\n") + version.text.text);
+					}
+					if (versions.empty()) {
+						blocks.push_back(QString::fromUtf8("(No earlier "
+							"versions were recorded for this message.)"));
+					}
+					controller->show(Ui::MakeInformBox(
+						blocks.join(QString::fromUtf8("\n\n"))));
+				},
+				&st::menuIconEdit);
 		}
 		if (session->factchecks().canEdit(item)) {
 			const auto text = item->factcheckText();
@@ -2762,6 +2800,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 	};
 
 	const auto addReplyAction = [&](HistoryItem *item) {
+		if (Lelegam::Reader::Active()) {
+			return; // Lelegam: no replying in a read-only archive.
+		}
 		if (!item || !item->isRegular()) {
 			return;
 		}
@@ -2864,7 +2905,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}, &st::menuIconLink);
 		}
 		if (isUponSelected > 1) {
-			if (selectedState.count > 0 && selectedState.canForwardCount == selectedState.count) {
+			if (!Lelegam::Reader::Active() && selectedState.count > 0 && selectedState.canForwardCount == selectedState.count) {
 				_menu->addAction(tr::lng_context_forward_selected(tr::now), [=] {
 					_widget->forwardSelected();
 				}, &st::menuIconForward);
@@ -2884,7 +2925,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			const auto itemId = item->fullId();
 			const auto blockSender = item->history()->peer->isRepliesChat();
 			if (isUponSelected != -2) {
-				if (item->allowsForward()) {
+				if (item->allowsForward() && !Lelegam::Reader::Active()) {
 					_menu->addAction(tr::lng_context_forward_msg(tr::now), [=] {
 						forwardItem(itemId);
 					}, &st::menuIconForward);
@@ -3127,7 +3168,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}
 		}
 		if (isUponSelected > 1) {
-			if (selectedState.count > 0 && selectedState.count == selectedState.canForwardCount) {
+			if (!Lelegam::Reader::Active() && selectedState.count > 0 && selectedState.count == selectedState.canForwardCount) {
 				_menu->addAction(tr::lng_context_forward_selected(tr::now), [=] {
 					_widget->forwardSelected();
 				}, &st::menuIconForward);
@@ -3145,7 +3186,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}, &st::menuIconSelect);
 		} else if (item && ((isUponSelected != -2 && (canForward || canDelete)) || item->isRegular())) {
 			if (isUponSelected != -2) {
-				if (canForward) {
+				if (canForward && !Lelegam::Reader::Active()) {
 					_menu->addAction(tr::lng_context_forward_msg(tr::now), [=] {
 						forwardAsGroup(itemId);
 					}, &st::menuIconForward);

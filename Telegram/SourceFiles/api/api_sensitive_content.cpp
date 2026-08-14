@@ -118,4 +118,29 @@ void SensitiveContent::update(bool enabled) {
 	_enabled = enabled;
 }
 
+void SensitiveContent::lelegamForceEnable() {
+	// Lelegam / Nicegram-style: read the account's content settings, then enable
+	// NSFW content server-side (bypassing the local canChange guard) so the
+	// server delivers restricted-but-not-banned content. No-op if the account
+	// already has it enabled or if the server refuses.
+	_api.request(MTPaccount_GetContentSettings(
+	)).done([=](const MTPaccount_ContentSettings &result) {
+		const auto &data = result.data();
+		const auto enabled = data.is_sensitive_enabled();
+		_enabled = enabled;
+		_canChange = data.is_sensitive_can_change();
+		if (enabled) {
+			return;
+		}
+		using Flag = MTPaccount_SetContentSettings::Flag;
+		_api.request(MTPaccount_SetContentSettings(
+			MTP_flags(Flag::f_sensitive_enabled)
+		)).done([=] {
+			_enabled = true;
+			_appConfigReloadForce = true;
+			reload(true);
+		}).send();
+	}).send();
+}
+
 } // namespace Api

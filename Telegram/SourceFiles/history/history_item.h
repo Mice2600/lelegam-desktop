@@ -254,6 +254,9 @@ public:
 	[[nodiscard]] bool storyInProfile() const {
 		return _flags & MessageFlag::StoryInProfile;
 	}
+	[[nodiscard]] bool isLocallyDeleted() const {
+		return _flags & MessageFlag::LocallyDeleted;
+	}
 	[[nodiscard]] bool unread(not_null<Data::Thread*> thread) const;
 	[[nodiscard]] bool showNotification() const;
 	void markClientSideAsRead();
@@ -270,6 +273,7 @@ public:
 	bool markContentsRead(bool fromThisClient = false);
 	void setIsPinned(bool isPinned);
 	void setStoryInProfile(bool inProfile);
+	void markLocallyDeleted(); // Lelegam: keep a deleted message, flagged.
 
 	// For edit media in history_message.
 	void returnSavedMedia();

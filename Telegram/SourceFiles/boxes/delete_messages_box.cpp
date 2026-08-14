@@ -261,6 +261,12 @@ void DeleteMessagesBox::prepare() {
 				) | rpl::on_next([=](int h) {
 					setDimensions(st::boxWidth, _fullHeight + h);
 				}, lifetime());
+				// Lelegam: keep a local copy (marked deleted) after deleting.
+				_keepForMe.create(
+					this,
+					QString::fromUtf8("Keep a copy for me (marked deleted)"),
+					false,
+					st::defaultBoxCheckbox);
 				appendDetails(std::move(revoke->description));
 			} else if (peer->isChannel()) {
 				if (peer->isMegagroup()) {
@@ -338,6 +344,9 @@ void DeleteMessagesBox::prepare() {
 			}
 		} else if (_revoke) {
 			fullHeight += st::boxMediumSkip + _revoke->heightNoMargins();
+		}
+		if (_keepForMe) {
+			fullHeight += st::boxLittleSkip + _keepForMe->heightNoMargins();
 		}
 		if (_autoDeleteSettings) {
 			fullHeight += st::boxMediumSkip
@@ -499,6 +508,12 @@ void DeleteMessagesBox::resizeEvent(QResizeEvent *e) {
 			top += _revokeRemember->heightNoMargins();
 		}
 	}
+	if (_keepForMe) {
+		const auto availableWidth = width() - 2 * padding.left();
+		_keepForMe->resizeToNaturalWidth(availableWidth);
+		_keepForMe->moveToLeft(padding.left(), top);
+		top += _keepForMe->heightNoMargins() + st::boxLittleSkip;
+	}
 	if (_autoDeleteSettings) {
 		top += st::boxMediumSkip - st::boxLittleSkip;
 		_autoDeleteSettings->moveToLeft(padding.left(), top);
@@ -643,7 +658,8 @@ void DeleteMessagesBox::deleteAndClear() {
 	}
 
 	const auto ids = _ids;
+	const auto keepLocal = (_keepForMe && _keepForMe->checked()); // Lelegam
 	invokeCallbackAndClose();
-	session->data().histories().deleteMessages(ids, revoke);
+	session->data().histories().deleteMessages(ids, revoke, keepLocal);
 	session->data().sendHistoryChangeNotifications();
 }

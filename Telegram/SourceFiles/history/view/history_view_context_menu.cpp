@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_context_menu.h"
 
+#include "lelegam/reader/reader_mode.h" // Lelegam: read-only reader UI.
+
 #include "api/api_attached_stickers.h"
 #include "api/api_editing.h"
 #include "api/api_global_privacy.h"
@@ -420,6 +422,9 @@ void AddForwardAction(
 		not_null<Ui::PopupMenu*> menu,
 		const ContextMenuRequest &request,
 		not_null<ListWidget*> list) {
+	if (Lelegam::Reader::Active()) {
+		return; // Lelegam: no forwarding out of a read-only archive.
+	}
 	AddForwardSelectedAction(menu, request, list);
 	AddForwardMessageAction(menu, request, list);
 }
@@ -599,6 +604,9 @@ bool AddReplyToMessageAction(
 		not_null<Ui::PopupMenu*> menu,
 		const ContextMenuRequest &request,
 		not_null<ListWidget*> list) {
+	if (Lelegam::Reader::Active()) {
+		return false; // Lelegam: no replying in a read-only archive.
+	}
 	const auto context = list->elementContext();
 	const auto item = request.quote.item
 		? request.quote.item
@@ -737,6 +745,51 @@ bool AddEditMessageAction(
 		}
 		list->editMessageRequestNotify(item->fullId());
 	}, &st::menuIconEdit);
+	return true;
+}
+
+bool AddEditHistoryAction(
+		not_null<Ui::PopupMenu*> menu,
+		const ContextMenuRequest &request,
+		not_null<ListWidget*> list) {
+	// Lelegam: "Show previous versions" button. Always shown on regular
+	// messages so it's easy to find; the box also reports when there are none.
+	const auto item = request.item;
+	if (!item || item->isService()) {
+		return false;
+	}
+	const auto owner = &item->history()->owner();
+	const auto itemId = item->fullId();
+	const auto count = owner->editHistoryCount(itemId);
+	const auto controller = request.navigation->parentController();
+	menu->addAction(
+		QString::fromUtf8("Show previous versions (%1)").arg(count),
+		[=] {
+			const auto owner = &controller->session().data();
+			const auto versions = owner->editHistory(itemId);
+			const auto current = owner->message(itemId);
+			auto blocks = QStringList();
+			if (current) {
+				blocks.push_back(
+					QString::fromUtf8("\xE2\x96\xB6 current:\n")
+					+ current->originalText().text);
+			}
+			for (auto i = versions.size(); i > 0; --i) {
+				const auto &version = versions[i - 1];
+				const auto when = base::unixtime::parse(version.date)
+					.toString("MMM d, hh:mm");
+				blocks.push_back(
+					QString::fromUtf8("\xE2\x97\x8F ") + when
+					+ QString::fromUtf8(":\n") + version.text.text);
+			}
+			if (versions.empty()) {
+				blocks.push_back(QString::fromUtf8(
+					"(No earlier versions were recorded for this message.)"));
+			}
+			controller->show(
+				Ui::MakeInformBox(blocks.join(QString::fromUtf8("\n\n"))));
+		},
+		&st::menuIconEdit);
 	return true;
 }
 
@@ -1041,6 +1094,7 @@ void AddMessageActions(
 		const ContextMenuRequest &request,
 		not_null<ListWidget*> list) {
 	AddPostLinkAction(menu, request);
+	AddEditHistoryAction(menu, request, list); // Lelegam
 	AddForwardAction(menu, request, list);
 	AddSendNowAction(menu, request, list);
 	AddDeleteAction(menu, request, list);

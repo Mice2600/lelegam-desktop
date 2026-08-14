@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
+#include "lelegam/reader/reader_mode.h" // Lelegam: hide global search tabs.
 
 #include "dialogs/dialogs_three_state_icon.h"
 #include "dialogs/ui/chat_search_empty.h"
@@ -4293,6 +4294,13 @@ auto InnerWidget::searchTagsChanges() const
 }
 
 void InnerWidget::updateSearchIn() {
+	if (Lelegam::Reader::Active()) {
+		// Lelegam: the reader only ever searches "This Chat", so the search-in
+		// selector ("Search messages in — ... ⌄ ✕") is redundant — drop it
+		// entirely (a null _searchIn also reserves no vertical space).
+		_searchIn = nullptr;
+		return;
+	}
 	if (!_searchState.inChat
 		&& _searchHashOrCashtag == HashOrCashtag::None) {
 		_searchIn = nullptr;
@@ -4352,7 +4360,11 @@ void InnerWidget::updateSearchIn() {
 		: sublist
 		? Ui::MakeUserpicThumbnail(sublist->sublistPeer())
 		: nullptr;
-	const auto myIcon = Ui::MakeIconThumbnail(st::menuIconChats);
+	// Lelegam: no global "My Messages" tab in the read-only archive — a null icon
+	// makes the search-in menu skip it, leaving only "This Chat".
+	const auto myIcon = Lelegam::Reader::Active()
+		? nullptr
+		: Ui::MakeIconThumbnail(st::menuIconChats);
 	const auto publicIcon = (_searchHashOrCashtag != HashOrCashtag::None)
 		? Ui::MakeIconThumbnail(st::menuIconChannel)
 		: nullptr;

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_specific.h"
 #include "core/crash_reports.h"
 #include "core/launcher.h"
+#include "lelegam/reader/reader_mode.h" // Keep reader logs out of the exe folder.
 #include "mtproto/facade.h"
 
 namespace {
@@ -348,6 +349,14 @@ void start() {
 	}
 
 	LogsData = new LogsDataFields();
+	// Lelegam: set the reader's temp working dir up front so the very first
+	// startup log (log_startXX.txt) is written there, never in the exe's folder.
+	if (cWorkingDir().isEmpty() && Lelegam::Reader::Active()) {
+		const auto dir = Lelegam::Reader::WorkingDir();
+		if (!dir.isEmpty()) {
+			cForceWorkingDir(dir);
+		}
+	}
 	if (cWorkingDir().isEmpty()) {
 #if (!defined Q_OS_WIN && !defined _DEBUG) || defined Q_OS_WINRT || defined OS_WIN_STORE || defined OS_MAC_STORE
 		cForceWorkingDir(psAppDataPath());

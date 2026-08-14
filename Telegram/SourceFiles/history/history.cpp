@@ -3028,7 +3028,11 @@ void History::applyDialog(
 		if (const auto pts = data.vpts()) {
 			channel->ptsReceived(pts->v);
 		}
-		if (!channel->amCreator()) {
+		if (!channel->amCreator()
+			&& !channel->locallyFollowed()) { // Lelegam: no self-participant
+			// lookup for local follows — on a private/invite peer its
+			// CHANNEL_PRIVATE reply would markForbidden() and break the follow
+			// (this path is hit via bootstrapLocalFollow -> requestDialogEntry).
 			const auto topMessageId = FullMsgId(
 				channel->id,
 				data.vtop_message().v);
@@ -3603,6 +3607,7 @@ HistoryItem *History::insertJoinedMessage() {
 		|| channel->isMonoforum()
 		|| _joinedMessage
 		|| !channel->amIn()
+		|| channel->locallyFollowed() // Lelegam: we never actually joined.
 		|| (channel->isMegagroup()
 			&& channel->mgInfo->joinedMessageFound)) {
 		return _joinedMessage;

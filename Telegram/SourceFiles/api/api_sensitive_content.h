@@ -26,6 +26,10 @@ public:
 	void reload(bool force = false);
 	void update(bool enabled);
 
+	// Lelegam / Nicegram-style: force-enable NSFW content on the account
+	// server-side (bypassing the local canChange guard) and log the result.
+	void lelegamForceEnable();
+
 	[[nodiscard]] bool loaded() const;
 	[[nodiscard]] rpl::producer<bool> loadedValue() const;
 	[[nodiscard]] bool enabledCurrent() const;

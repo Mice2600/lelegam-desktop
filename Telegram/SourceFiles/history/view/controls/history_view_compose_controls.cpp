@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/controls/history_view_compose_controls.h"
+#include "lelegam_config.h" // Lelegam: LELEGAM_ALLOW_PREMIUM_EMOJI.
 
 #include "base/call_delayed.h"
 #include "base/event_filter.h"
@@ -2796,6 +2797,10 @@ void ComposeControls::initTabbedSelector() {
 	) | rpl::on_next([=](ChatHelpers::FileChosen &&data) {
 		if (const auto info = data.document->sticker()
 			; info && info->setType == Data::StickersType::Emoji) {
+#if LELEGAM_ALLOW_PREMIUM_EMOJI
+			// Lelegam: always insert custom/animated emoji into the input.
+			Data::InsertCustomEmoji(_field, data.document);
+#else
 			if (data.document->isPremiumEmoji()
 				&& !session().premium()
 				&& (!_history
@@ -2808,6 +2813,7 @@ void ComposeControls::initTabbedSelector() {
 			} else {
 				Data::InsertCustomEmoji(_field, data.document);
 			}
+#endif // LELEGAM_ALLOW_PREMIUM_EMOJI
 		} else {
 			_fileChosen.fire(std::move(data));
 		}

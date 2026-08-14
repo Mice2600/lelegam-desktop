@@ -312,6 +312,10 @@ struct User {
 
 	MTPInputUser input = MTP_inputUserEmpty();
 
+	// Lelegam: the untouched TL this was parsed from, kept so the reader can
+	// replay the peer instead of re-deriving it.
+	QByteArray rawTl;
+
 	Utf8String name() const;
 };
 
@@ -336,6 +340,9 @@ struct Chat {
 
 	MTPInputPeer input = MTP_inputPeerEmpty();
 	MTPInputPeer monoforumBroadcastInput = MTP_inputPeerEmpty();
+
+	// Lelegam: see User::rawTl.
+	QByteArray rawTl;
 };
 
 Chat ParseChat(const MTPChat &data);
@@ -348,6 +355,9 @@ struct Peer {
 
 	const User *user() const;
 	const Chat *chat() const;
+
+	// Lelegam: the untouched TL of whichever variant this holds.
+	const QByteArray &rawTl() const;
 
 	std::variant<User, Chat> data;
 
@@ -911,6 +921,12 @@ struct Message {
 	ServiceAction action;
 	bool out = false;
 	std::vector<std::vector<HistoryMessageMarkupButton>> inlineButtonRows;
+
+	// Lelegam: the untouched TL this was parsed from, so the reader replays the
+	// message rather than reconstructing it from the fields above. Lives on the
+	// message itself, not in a parallel array, so it survives the filtering and
+	// id-rewriting the export pipeline does downstream.
+	QByteArray rawTl;
 
 	File &file();
 	const File &file() const;
